@@ -1,0 +1,669 @@
+import Foundation
+import GRDB
+
+/// Repository sở hữu mọi transaction SQLite. Màn hình gọi qua AppStore.
+/// Tuân thủ domain-v1: checkout trong một transaction, chống bấm đúp bằng checkoutAttemptId,
+/// hủy đơn kèm lý do và loại khỏi doanh thu, LAN dedupe bằng eventId/orderId.
+public struct StoreRepository {
+    public let db: AppDatabase
+    public init(db: AppDatabase) { self.db = db }
+
+    private var queue: DatabaseQueue { db.dbQueue }
+
+    // MARK: - Shop
+
+    public func allShops() throws -> [Shop] {
+        try queue.read { try ShopRecord.fetchAll($0).map(\.domain) }
+    }
+
+    public func shop(id: String) throws -> Shop? {
+        try queue.read { try ShopRecord.fetchOne($0, key: id)?.domain }
+    }
+
+    @discardableResult
+    public func createShop(name: String, timezone: String = "Asia/Ho_Chi_Minh") throws -> Shop {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw DomainError.invalidName }
+        let shop = Shop(name: trimmed, timezone: timezone)
+        try queue.write { try ShopRecord(shop).insert($0) }
+        return shop
+    }
+
+    /// Tạo shop local với id của host khi staff ghép quầy (nếu chưa có).
+    @discardableResult
+    public func ensureShop(id: String, name: String, timezone: String = "Asia/Ho_Chi_Minh") throws -> Shop {
+        if let existing = try shop(id: id) { return existing }
+        let shop = Shop(id: id, name: name.isEmpty ? "Quầy chung" : name, timezone: timezone)
+        try queue.write { try ShopRecord(shop).insert($0) }
+        return shop
+    }
+
+    public func renameShop(id: String, name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw DomainError.invalidName }
+        try queue.write { db in
+            guard var record = try ShopRecord.fetchOne(db, key: id) else { throw DomainError.shopNotFound }
+            record.name = trimmed
+            record.updatedAtUtc = TimeUtil.nowMs()
+            try record.update(db)
+        }
+    }
+
+    // MARK: - Sản phẩm
+
+    public func products(shopId: String, includeHidden: Bool = false, search: String = "") throws -> [ProductWithBarcode] {
+        try queue.read { db in
+            let records = try ProductRecord.fetchAll(db, sql: """
+                SELECT * FROM product WHERE shopId = ? AND (? OR isHidden = 0) ORDER BY name COLLATE NOCASE
+                """, arguments: [shopId, includeHidden])
+            let barcodeRows = try BarcodeRecord.fetchAll(db, sql: "SELECT * FROM barcode WHERE shopId = ?",
+                                                         arguments: [shopId])
+            var codeByProduct: [String: String] = [:]
+            for barcode in barcodeRows where codeByProduct[barcode.productId] == nil {
+                codeByProduct[barcode.productId] = barcode.code
+            }
+            let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+            return records.map { record in
+                ProductWithBarcode(product: record.domain, barcode: codeByProduct[record.id])
+            }.filter { item in
+                guard !query.isEmpty else { return true }
+                return item.product.name.localizedCaseInsensitiveContains(query)
+                    || (item.barcode?.contains(query) ?? false)
+            }
+        }
+    }
+
+    public func lookupBarcode(shopId: String, code: String) throws -> ProductWithBarcode? {
+        try queue.read { db in
+            let row = try Row.fetchOne(db, sql: """
+                SELECT p.* FROM product p
+                JOIN barcode b ON b.productId = p.id
+                WHERE b.shopId = ? AND b.code = ?
+                """, arguments: [shopId, code])
+            guard let row else { return nil }
+            let product = try ProductRecord(row: row).domain
+            return ProductWithBarcode(product: product, barcode: code)
+        }
+    }
+
+    public func product(id: String) throws -> ProductWithBarcode? {
+        try queue.read { db in
+            guard let record = try ProductRecord.fetchOne(db, key: id) else { return nil }
+            let code = try String.fetchOne(db, sql: "SELECT code FROM barcode WHERE productId = ? ORDER BY code LIMIT 1",
+                                           arguments: [id])
+            return ProductWithBarcode(product: record.domain, barcode: code)
+        }
+    }
+
+    /// Tạo sản phẩm. Barcode (nếu nhập) phải unique trong shop; giữ nguyên số 0 đầu.
+    @discardableResult
+    public func createProduct(shopId: String, name: String, priceVnd: Int64, barcode: String?) throws -> ProductWithBarcode {
+        try CheckoutCalculator.validateProduct(name: name, priceVnd: priceVnd)
+        let code = barcode?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let product = Product(shopId: shopId, name: name.trimmingCharacters(in: .whitespacesAndNewlines), priceVnd: priceVnd)
+        try queue.write { db in
+            if let code, !code.isEmpty {
+                let exists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM barcode WHERE shopId = ? AND code = ?",
+                                              arguments: [shopId, code]) ?? 0
+                if exists > 0 { throw DomainError.duplicateBarcode(code: code) }
+            }
+            try ProductRecord(product).insert(db)
+            if let code, !code.isEmpty {
+                try BarcodeRecord(Barcode(shopId: shopId, productId: product.id, code: code)).insert(db)
+            }
+            try bumpCatalogRevision(db, shopId: shopId)
+        }
+        return ProductWithBarcode(product: product, barcode: (code?.isEmpty == false) ? code : nil)
+    }
+
+    public func updateProduct(id: String, name: String, priceVnd: Int64, barcode: String?, isHidden: Bool) throws {
+        try CheckoutCalculator.validateProduct(name: name, priceVnd: priceVnd)
+        let code = barcode?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try queue.write { db in
+            guard var record = try ProductRecord.fetchOne(db, key: id) else { throw DomainError.productNotFound(code: id) }
+            if let code, !code.isEmpty {
+                let clash = try Int.fetchOne(db, sql: """
+                    SELECT COUNT(*) FROM barcode WHERE shopId = ? AND code = ? AND productId != ?
+                    """, arguments: [record.shopId, code, id]) ?? 0
+                if clash > 0 { throw DomainError.duplicateBarcode(code: code) }
+            }
+            record.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            record.priceVnd = priceVnd
+            record.isHidden = isHidden
+            record.updatedAtUtc = TimeUtil.nowMs()
+            record.revision += 1
+            try record.update(db)
+            try db.execute(sql: "DELETE FROM barcode WHERE productId = ?", arguments: [id])
+            if let code, !code.isEmpty {
+                try BarcodeRecord(Barcode(shopId: record.shopId, productId: id, code: code)).insert(db)
+            }
+            try bumpCatalogRevision(db, shopId: record.shopId)
+        }
+    }
+
+    public func setProductHidden(id: String, hidden: Bool) throws {
+        try queue.write { db in
+            guard var record = try ProductRecord.fetchOne(db, key: id) else { throw DomainError.productNotFound(code: id) }
+            record.isHidden = hidden
+            record.updatedAtUtc = TimeUtil.nowMs()
+            record.revision += 1
+            try record.update(db)
+            try bumpCatalogRevision(db, shopId: record.shopId)
+        }
+    }
+
+    private func bumpCatalogRevision(_ db: Database, shopId: String) throws {
+        try db.execute(sql: "UPDATE shop SET catalogRevision = catalogRevision + 1, updatedAtUtc = ? WHERE id = ?",
+                       arguments: [TimeUtil.nowMs(), shopId])
+    }
+
+    // MARK: - Giỏ hàng (persist theo shop + device)
+
+    public func cart(shopId: String, deviceId: String) throws -> Cart {
+        try queue.write { db in
+            if let existing = try CartRecord.fetchOne(db, sql: "SELECT * FROM cart WHERE shopId = ? AND deviceId = ?",
+                                                      arguments: [shopId, deviceId]) {
+                return existing.domain
+            }
+            let cart = Cart(shopId: shopId, deviceId: deviceId)
+            try CartRecord(cart).insert(db)
+            return cart
+        }
+    }
+
+    public func cartLines(cartId: String) throws -> [CartLine] {
+        try queue.read {
+            try CartLineRecord.fetchAll($0, sql: "SELECT * FROM cart_line WHERE cartId = ? ORDER BY addedAtUtc",
+                                        arguments: [cartId]).map(\.domain)
+        }
+    }
+
+    /// Thêm sản phẩm vào giỏ với snapshot tên/giá. Đã có dòng thì tăng số lượng, giữ snapshot cũ.
+    @discardableResult
+    public func addToCart(cartId: String, product: Product) throws -> [CartLine] {
+        try queue.write { db in
+            if var existing = try CartLineRecord.fetchOne(db, sql: "SELECT * FROM cart_line WHERE cartId = ? AND productId = ?",
+                                                          arguments: [cartId, product.id]) {
+                existing.quantity += 1
+                try existing.update(db)
+            } else {
+                let line = CartLine(cartId: cartId, productId: product.id,
+                                    productNameSnapshot: product.name, unitPriceVndSnapshot: product.priceVnd, quantity: 1)
+                try CartLineRecord(line).insert(db)
+            }
+            try touchCart(db, cartId: cartId)
+            return try CartLineRecord.fetchAll(db, sql: "SELECT * FROM cart_line WHERE cartId = ? ORDER BY addedAtUtc",
+                                               arguments: [cartId]).map(\.domain)
+        }
+    }
+
+    /// Đặt số lượng; 0 = xóa dòng.
+    @discardableResult
+    public func setCartLineQuantity(lineId: String, quantity: Int64) throws -> [CartLine] {
+        try queue.write { db in
+            guard let line = try CartLineRecord.fetchOne(db, key: lineId) else { return [] }
+            if quantity <= 0 {
+                try line.delete(db)
+            } else {
+                var updated = line
+                updated.quantity = quantity
+                try updated.update(db)
+            }
+            try touchCart(db, cartId: line.cartId)
+            return try CartLineRecord.fetchAll(db, sql: "SELECT * FROM cart_line WHERE cartId = ? ORDER BY addedAtUtc",
+                                               arguments: [line.cartId]).map(\.domain)
+        }
+    }
+
+    /// Áp giá mới vào dòng giỏ sau khi người dùng đồng ý (hỏi trước khi áp dụng).
+    public func applyNewPriceToCartLine(lineId: String, newPriceVnd: Int64, newName: String) throws {
+        try queue.write { db in
+            guard var line = try CartLineRecord.fetchOne(db, key: lineId) else { return }
+            line.unitPriceVndSnapshot = newPriceVnd
+            line.productNameSnapshot = newName
+            try line.update(db)
+            try touchCart(db, cartId: line.cartId)
+        }
+    }
+
+    public func clearCart(cartId: String) throws {
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM cart_line WHERE cartId = ?", arguments: [cartId])
+            try db.execute(sql: "UPDATE cart SET checkoutAttemptId = NULL, updatedAtUtc = ? WHERE id = ?",
+                           arguments: [TimeUtil.nowMs(), cartId])
+        }
+    }
+
+    private func touchCart(_ db: Database, cartId: String) throws {
+        // Giỏ đổi nội dung thì attempt cũ không còn dùng lại được.
+        try db.execute(sql: "UPDATE cart SET updatedAtUtc = ?, checkoutAttemptId = NULL WHERE id = ?",
+                       arguments: [TimeUtil.nowMs(), cartId])
+    }
+
+    /// checkoutAttemptId ổn định cho một lần chốt; sinh mới nếu giỏ đã đổi.
+    public func checkoutAttemptId(cartId: String) throws -> String {
+        try queue.write { db in
+            guard var cart = try CartRecord.fetchOne(db, key: cartId) else { throw DomainError.emptyCart }
+            if let existing = cart.checkoutAttemptId { return existing }
+            let attempt = UUID().uuidString
+            cart.checkoutAttemptId = attempt
+            try cart.update(db)
+            return attempt
+        }
+    }
+
+    // MARK: - Thanh toán / lưu đơn
+
+    /// Lưu đơn trong một transaction: order + lines + outbox (nếu staff đã ghép) + giải phóng giỏ.
+    /// Cùng checkoutAttemptId gọi lại trả về đơn cũ, không tạo đơn mới (chống bấm đúp/replay).
+    @discardableResult
+    public func checkout(shop: Shop, deviceId: String, cartId: String, discountVnd: Int64,
+                         method: PaymentMethod, cashReceivedVnd: Int64?, sellerConfirmed: Bool,
+                         enqueueOutbox: Bool) throws -> OrderDetail {
+        let attemptId = try checkoutAttemptId(cartId: cartId)
+        return try queue.write { db in
+            if let existing = try OrderRecord.fetchOne(db, sql: "SELECT * FROM orders WHERE checkoutAttemptId = ?",
+                                                       arguments: [attemptId]) {
+                return try orderDetail(db, orderId: existing.id)
+            }
+            let lines = try CartLineRecord.fetchAll(db, sql: "SELECT * FROM cart_line WHERE cartId = ? ORDER BY addedAtUtc",
+                                                    arguments: [cartId]).map(\.domain)
+            let totals = try CheckoutCalculator.totals(lines: lines, discountVnd: discountVnd, method: method,
+                                                       cashReceivedVnd: cashReceivedVnd, sellerConfirmed: sellerConfirmed)
+            let now = TimeUtil.nowMs()
+            let nextReceipt = (try Int64.fetchOne(db, sql: "SELECT COALESCE(MAX(receiptNumber), 0) FROM orders WHERE shopId = ?",
+                                                  arguments: [shop.id]) ?? 0) + 1
+            let order = Order(shopId: shop.id, deviceId: deviceId, receiptNumber: nextReceipt,
+                              subtotalVnd: totals.subtotalVnd, discountVnd: totals.discountVnd, totalVnd: totals.totalVnd,
+                              paymentMethod: method,
+                              cashReceivedVnd: method == .cash ? cashReceivedVnd : nil,
+                              changeVnd: totals.changeVnd,
+                              checkoutAttemptId: attemptId, createdAtUtc: now,
+                              businessDate: TimeUtil.businessDate(for: TimeUtil.date(fromMs: now), timezoneId: shop.timezone))
+            try OrderRecord(order).insert(db)
+            var orderLines: [OrderLine] = []
+            for line in lines {
+                let barcode = try String.fetchOne(db, sql: "SELECT code FROM barcode WHERE productId = ? ORDER BY code LIMIT 1",
+                                                  arguments: [line.productId])
+                let orderLine = OrderLine(orderId: order.id, productId: line.productId,
+                                          productNameSnapshot: line.productNameSnapshot, barcodeSnapshot: barcode,
+                                          unitPriceVnd: line.unitPriceVndSnapshot, quantity: line.quantity,
+                                          lineTotalVnd: line.lineTotalVnd)
+                try OrderLineRecord(orderLine).insert(db)
+                orderLines.append(orderLine)
+            }
+            if enqueueOutbox {
+                let eventId = UUID().uuidString
+                let payload = OrderEventPayload(eventId: eventId, order: order, lines: orderLines)
+                let json = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+                try OutboxRecord(OutboxEvent(id: eventId, shopId: shop.id, deviceId: deviceId,
+                                             type: LANMessageType.orderEvent.rawValue, payloadJson: json)).insert(db)
+            }
+            try db.execute(sql: "DELETE FROM cart_line WHERE cartId = ?", arguments: [cartId])
+            // Giữ checkoutAttemptId cho tới khi giỏ thay đổi (touchCart xóa attempt):
+            // bấm đúp/replay cùng attempt trả về đơn cũ thay vì tạo đơn mới.
+            try db.execute(sql: "UPDATE cart SET updatedAtUtc = ? WHERE id = ?", arguments: [now, cartId])
+            try refreshWidgetSnapshot(db, shop: shop)
+            return OrderDetail(order: order, lines: orderLines)
+        }
+    }
+
+    // MARK: - Đơn hàng, hủy, doanh thu
+
+    public func orderDetail(orderId: String) throws -> OrderDetail {
+        try queue.read { try orderDetail($0, orderId: orderId) }
+    }
+
+    private func orderDetail(_ db: Database, orderId: String) throws -> OrderDetail {
+        guard let order = try OrderRecord.fetchOne(db, key: orderId) else { throw DomainError.orderNotFound }
+        let lines = try OrderLineRecord.fetchAll(db, sql: "SELECT * FROM order_line WHERE orderId = ? ORDER BY id",
+                                                 arguments: [orderId]).map(\.domain)
+        let cancellation = try CancellationRecord.fetchOne(db, sql: "SELECT * FROM cancellation WHERE orderId = ?",
+                                                           arguments: [orderId])?.domain
+        return OrderDetail(order: order.domain, lines: lines, cancellation: cancellation)
+    }
+
+    /// Lịch sử phân trang theo createdAtUtc giảm dần. Staff chỉ xem đơn của thiết bị mình (deviceId != nil).
+    public func orderHistory(shopId: String, deviceId: String?, limit: Int, offset: Int) throws -> [Order] {
+        try queue.read { db in
+            if let deviceId {
+                return try OrderRecord.fetchAll(db, sql: """
+                    SELECT * FROM orders WHERE shopId = ? AND deviceId = ?
+                    ORDER BY createdAtUtc DESC LIMIT ? OFFSET ?
+                    """, arguments: [shopId, deviceId, limit, offset]).map(\.domain)
+            }
+            return try OrderRecord.fetchAll(db, sql: """
+                SELECT * FROM orders WHERE shopId = ? ORDER BY createdAtUtc DESC LIMIT ? OFFSET ?
+                """, arguments: [shopId, limit, offset]).map(\.domain)
+        }
+    }
+
+    public func pendingOutboxOrderIds(shopId: String) throws -> Set<String> {
+        try queue.read { db in
+            let rows = try OutboxRecord.fetchAll(db, sql: "SELECT * FROM outbox WHERE shopId = ? AND ackedAtUtc IS NULL",
+                                                 arguments: [shopId])
+            var ids = Set<String>()
+            for row in rows {
+                if let data = row.payloadJson.data(using: .utf8),
+                   let payload = try? JSONDecoder().decode(OrderEventPayload.self, from: data) {
+                    ids.insert(payload.order.id)
+                }
+            }
+            return ids
+        }
+    }
+
+    /// Hủy đơn kèm lý do. Chỉ owner được hủy đơn đã lưu (domain-v1 mục 6).
+    public func cancelOrder(orderId: String, reason: String, actorDeviceId: String, actorRole: Role) throws {
+        guard actorRole == .owner else { throw DomainError.permissionDenied }
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw DomainError.invalidName }
+        try queue.write { db in
+            guard var order = try OrderRecord.fetchOne(db, key: orderId) else { throw DomainError.orderNotFound }
+            guard order.status != OrderStatus.cancelled.rawValue else { throw DomainError.orderAlreadyCancelled }
+            order.status = OrderStatus.cancelled.rawValue
+            try order.update(db)
+            let cancellation = Cancellation(orderId: orderId, reason: trimmed,
+                                            actorDeviceId: actorDeviceId, actorRole: actorRole)
+            try CancellationRecord(cancellation).insert(db)
+            if let shop = try ShopRecord.fetchOne(db, key: order.shopId)?.domain {
+                try refreshWidgetSnapshot(db, shop: shop)
+            }
+        }
+    }
+
+    public struct DayRevenue: Equatable, Sendable {
+        public var revenueVnd: Int64
+        public var orderCount: Int64
+        public var cancelledCount: Int64
+    }
+
+    public func dayRevenue(shopId: String, businessDate: String) throws -> DayRevenue {
+        try queue.read { db in
+            let revenue = try Int64.fetchOne(db, sql: """
+                SELECT COALESCE(SUM(totalVnd), 0) FROM orders
+                WHERE shopId = ? AND businessDate = ? AND status = 'paid'
+                """, arguments: [shopId, businessDate]) ?? 0
+            let count = try Int64.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM orders WHERE shopId = ? AND businessDate = ? AND status = 'paid'
+                """, arguments: [shopId, businessDate]) ?? 0
+            let cancelled = try Int64.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM orders WHERE shopId = ? AND businessDate = ? AND status = 'cancelled'
+                """, arguments: [shopId, businessDate]) ?? 0
+            return DayRevenue(revenueVnd: revenue, orderCount: count, cancelledCount: cancelled)
+        }
+    }
+
+    /// Doanh thu theo quầy (Pro): gom theo deviceId.
+    public func revenueByDevice(shopId: String, businessDate: String) throws -> [(deviceId: String, revenueVnd: Int64, orderCount: Int64)] {
+        try queue.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT deviceId, COALESCE(SUM(totalVnd), 0) AS revenue, COUNT(*) AS cnt FROM orders
+                WHERE shopId = ? AND businessDate = ? AND status = 'paid'
+                GROUP BY deviceId ORDER BY revenue DESC
+                """, arguments: [shopId, businessDate])
+            return rows.map { row in
+                let deviceId: String = row["deviceId"]
+                let revenue: Int64 = row["revenue"]
+                let count: Int64 = row["cnt"]
+                return (deviceId: deviceId, revenueVnd: revenue, orderCount: count)
+            }
+        }
+    }
+
+    // MARK: - Widget snapshot
+
+    public func refreshWidgetSnapshot(shop: Shop) throws {
+        try queue.write { try refreshWidgetSnapshot($0, shop: shop) }
+    }
+
+    private func refreshWidgetSnapshot(_ db: Database, shop: Shop) throws {
+        let today = TimeUtil.businessDate(timezoneId: shop.timezone)
+        let revenue = try Int64.fetchOne(db, sql: """
+            SELECT COALESCE(SUM(totalVnd), 0) FROM orders WHERE shopId = ? AND businessDate = ? AND status = 'paid'
+            """, arguments: [shop.id, today]) ?? 0
+        let count = try Int64.fetchOne(db, sql: """
+            SELECT COUNT(*) FROM orders WHERE shopId = ? AND businessDate = ? AND status = 'paid'
+            """, arguments: [shop.id, today]) ?? 0
+        let snapshot = WidgetSnapshot(shopId: shop.id, shopName: shop.name, businessDate: today,
+                                      revenueVnd: revenue, orderCount: count)
+        try WidgetSnapshotRecord(snapshot).save(db)
+    }
+
+    public func widgetSnapshot(shopId: String) throws -> WidgetSnapshot? {
+        try queue.read { try WidgetSnapshotRecord.fetchOne($0, key: shopId)?.domain }
+    }
+
+    // MARK: - Thiết bị / outbox / LAN host
+
+    public func devices(shopId: String) throws -> [DeviceRecord] {
+        try queue.read {
+            try DeviceRecordRow.fetchAll($0, sql: "SELECT * FROM device WHERE shopId = ? ORDER BY pairedAtUtc",
+                                         arguments: [shopId]).map(\.domain)
+        }
+    }
+
+    public func upsertDevice(_ device: DeviceRecord) throws {
+        try queue.write { try DeviceRecordRow(device).save($0) }
+    }
+
+    public func revokeDevice(id: String) throws {
+        try queue.write { db in
+            guard var record = try DeviceRecordRow.fetchOne(db, key: id) else { return }
+            record.revokedAtUtc = TimeUtil.nowMs()
+            try record.update(db)
+        }
+    }
+
+    public func device(id: String) throws -> DeviceRecord? {
+        try queue.read { try DeviceRecordRow.fetchOne($0, key: id)?.domain }
+    }
+
+    public func pendingOutbox(shopId: String) throws -> [OutboxEvent] {
+        try queue.read {
+            try OutboxRecord.fetchAll($0, sql: "SELECT * FROM outbox WHERE shopId = ? AND ackedAtUtc IS NULL ORDER BY createdAtUtc",
+                                      arguments: [shopId]).map(\.domain)
+        }
+    }
+
+    public func markOutboxAcked(eventId: String) throws {
+        try queue.write { db in
+            try db.execute(sql: "UPDATE outbox SET ackedAtUtc = ? WHERE id = ?",
+                           arguments: [TimeUtil.nowMs(), eventId])
+        }
+    }
+
+    public func markOutboxAttempt(eventId: String) throws {
+        try queue.write { db in
+            try db.execute(sql: "UPDATE outbox SET attemptCount = attemptCount + 1, lastAttemptAtUtc = ? WHERE id = ?",
+                           arguments: [TimeUtil.nowMs(), eventId])
+        }
+    }
+
+    public func pendingOutboxCount(shopId: String) throws -> Int {
+        try queue.read {
+            try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM outbox WHERE shopId = ? AND ackedAtUtc IS NULL",
+                             arguments: [shopId]) ?? 0
+        }
+    }
+
+    /// Host nhận order_event: dedupe bằng eventId và orderId, chỉ ACK sau commit (lan-v1 mục 5).
+    /// Trả về AckPayload cho cả lần gửi trùng (không tạo đơn mới).
+    @discardableResult
+    public func ingestOrderEvent(_ payload: OrderEventPayload) throws -> AckPayload {
+        try queue.write { db in
+            if let processed = try ProcessedEventRecord.fetchOne(db, key: payload.eventId) {
+                return AckPayload(eventId: payload.eventId, orderId: processed.orderId ?? payload.order.id)
+            }
+            if try OrderRecord.fetchOne(db, key: payload.order.id) == nil {
+                try OrderRecord(payload.order).insert(db)
+                for line in payload.lines {
+                    try OrderLineRecord(line).insert(db)
+                }
+                if let cancellation = payload.cancellation {
+                    try CancellationRecord(cancellation).insert(db)
+                    try db.execute(sql: "UPDATE orders SET status = 'cancelled' WHERE id = ?",
+                                   arguments: [payload.order.id])
+                }
+            }
+            try ProcessedEventRecord(ProcessedEvent(eventId: payload.eventId, orderId: payload.order.id)).insert(db)
+            if let shop = try ShopRecord.fetchOne(db, key: payload.order.shopId)?.domain {
+                try refreshWidgetSnapshot(db, shop: shop)
+            }
+            return AckPayload(eventId: payload.eventId, orderId: payload.order.id)
+        }
+    }
+
+    // MARK: - Đồng bộ danh mục
+
+    public func catalogSnapshot(shopId: String) throws -> CatalogSnapshotPayload {
+        try queue.read { db in
+            guard let shop = try ShopRecord.fetchOne(db, key: shopId) else { throw DomainError.shopNotFound }
+            let products = try ProductRecord.fetchAll(db, sql: "SELECT * FROM product WHERE shopId = ?",
+                                                      arguments: [shopId])
+            var dtos: [CatalogProductDTO] = []
+            for product in products {
+                let codes = try String.fetchAll(db, sql: "SELECT code FROM barcode WHERE productId = ? ORDER BY code",
+                                                arguments: [product.id])
+                dtos.append(CatalogProductDTO(id: product.id, name: product.name, priceVnd: product.priceVnd,
+                                              barcodes: codes, isHidden: product.isHidden, revision: product.revision))
+            }
+            return CatalogSnapshotPayload(revision: shop.catalogRevision, products: dtos)
+        }
+    }
+
+    /// Staff áp snapshot trong transaction và cập nhật revision chỉ khi thành công toàn bộ.
+    public func applyCatalogSnapshot(shopId: String, snapshot: CatalogSnapshotPayload) throws {
+        try queue.write { db in
+            guard var shop = try ShopRecord.fetchOne(db, key: shopId) else { throw DomainError.shopNotFound }
+            try db.execute(sql: "DELETE FROM barcode WHERE shopId = ?", arguments: [shopId])
+            try db.execute(sql: "DELETE FROM product WHERE shopId = ?", arguments: [shopId])
+            for dto in snapshot.products {
+                let product = Product(id: dto.id, shopId: shopId, name: dto.name, priceVnd: dto.priceVnd,
+                                      isHidden: dto.isHidden, revision: dto.revision)
+                try ProductRecord(product).insert(db)
+                for code in dto.barcodes {
+                    try BarcodeRecord(Barcode(shopId: shopId, productId: dto.id, code: code)).insert(db)
+                }
+            }
+            shop.catalogRevision = snapshot.revision
+            shop.updatedAtUtc = TimeUtil.nowMs()
+            try shop.update(db)
+        }
+    }
+
+    public func applyCatalogDelta(shopId: String, delta: CatalogDeltaPayload) throws {
+        try queue.write { db in
+            guard var shop = try ShopRecord.fetchOne(db, key: shopId) else { throw DomainError.shopNotFound }
+            guard delta.fromRevision == shop.catalogRevision else {
+                throw DomainError.backupInvalid(reason: "Thiếu mốc danh mục, cần snapshot đầy đủ.")
+            }
+            for change in delta.changes {
+                if change.deleted {
+                    try db.execute(sql: "DELETE FROM barcode WHERE productId = ?", arguments: [change.productId])
+                    try db.execute(sql: "DELETE FROM product WHERE id = ?", arguments: [change.productId])
+                } else if let dto = change.product {
+                    let product = Product(id: dto.id, shopId: shopId, name: dto.name, priceVnd: dto.priceVnd,
+                                          isHidden: dto.isHidden, revision: dto.revision)
+                    try ProductRecord(product).save(db)
+                    try db.execute(sql: "DELETE FROM barcode WHERE productId = ?", arguments: [dto.id])
+                    for code in dto.barcodes {
+                        try BarcodeRecord(Barcode(shopId: shopId, productId: dto.id, code: code)).insert(db)
+                    }
+                }
+            }
+            shop.catalogRevision = delta.toRevision
+            shop.updatedAtUtc = TimeUtil.nowMs()
+            try shop.update(db)
+        }
+    }
+
+    // MARK: - Entitlement (Pro)
+
+    public func entitlement() throws -> Entitlement? {
+        try queue.read { try EntitlementRecord.fetchOne($0, key: "entitlement")?.domain }
+    }
+
+    public func saveEntitlement(_ entitlement: Entitlement) throws {
+        try queue.write { try EntitlementRecord(entitlement).save($0) }
+    }
+
+    // MARK: - Máy in
+
+    public func printerProfiles(shopId: String) throws -> [PrinterProfile] {
+        try queue.read {
+            try PrinterProfileRecord.fetchAll($0, sql: "SELECT * FROM printer_profile WHERE shopId = ? ORDER BY displayName",
+                                              arguments: [shopId]).map(\.domain)
+        }
+    }
+
+    public func savePrinterProfile(_ profile: PrinterProfile) throws {
+        try queue.write { try PrinterProfileRecord(profile).save($0) }
+    }
+
+    public func deletePrinterProfile(id: String) throws {
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM printer_profile WHERE id = ?", arguments: [id])
+        }
+    }
+
+    public func createPrintJob(orderId: String, printerProfileId: String?) throws -> PrintJob {
+        let job = PrintJob(orderId: orderId, printerProfileId: printerProfileId)
+        try queue.write { try PrintJobRecord(job).insert($0) }
+        return job
+    }
+
+    public func updatePrintJob(id: String, status: PrintJobStatus, errorCode: String? = nil) throws {
+        try queue.write { db in
+            guard var job = try PrintJobRecord.fetchOne(db, key: id) else { return }
+            job.status = status.rawValue
+            job.errorCode = errorCode
+            job.updatedAtUtc = TimeUtil.nowMs()
+            try job.update(db)
+        }
+    }
+
+    public func latestPrintJob(orderId: String) throws -> PrintJob? {
+        try queue.read {
+            try PrintJobRecord.fetchOne($0, sql: "SELECT * FROM print_job WHERE orderId = ? ORDER BY createdAtUtc DESC LIMIT 1",
+                                        arguments: [orderId])?.domain
+        }
+    }
+
+    // MARK: - Backup / Restore (domain-v1 mục 8)
+
+    public func exportBackup() throws -> BackupFile {
+        try queue.read { db in
+            BackupFile(
+                shops: try ShopRecord.fetchAll(db).map(\.domain),
+                products: try ProductRecord.fetchAll(db).map(\.domain),
+                barcodes: try BarcodeRecord.fetchAll(db).map(\.domain),
+                orders: try OrderRecord.fetchAll(db).map(\.domain),
+                orderLines: try OrderLineRecord.fetchAll(db).map(\.domain),
+                cancellations: try CancellationRecord.fetchAll(db).map(\.domain),
+                printerProfiles: try PrinterProfileRecord.fetchAll(db).map(\.domain)
+            )
+        }
+    }
+
+    /// Restore trong transaction. Người gọi phải tạo bản an toàn trước (AppStore sao lưu file DB).
+    /// Entitlement giữ nguyên; device/outbox bị xóa vì shop bị thay thế (ghép lại quầy sau restore).
+    public func restoreBackup(_ file: BackupFile) throws {
+        try file.validate()
+        try queue.write { db in
+            for table in ["cancellation", "order_line", "orders", "cart_line", "cart", "barcode",
+                          "product", "printer_profile", "print_job", "outbox", "processed_event",
+                          "device", "widget_snapshot", "shop"] {
+                try db.execute(sql: "DELETE FROM \(table)")
+            }
+            for shop in file.shops { try ShopRecord(shop).insert(db) }
+            for product in file.products { try ProductRecord(product).insert(db) }
+            for barcode in file.barcodes { try BarcodeRecord(barcode).insert(db) }
+            for order in file.orders { try OrderRecord(order).insert(db) }
+            for line in file.orderLines { try OrderLineRecord(line).insert(db) }
+            for cancellation in file.cancellations { try CancellationRecord(cancellation).insert(db) }
+            for profile in file.printerProfiles { try PrinterProfileRecord(profile).insert(db) }
+            for shop in file.shops { try refreshWidgetSnapshot(db, shop: shop) }
+        }
+    }
+}

@@ -1,0 +1,350 @@
+import Foundation
+import SwiftUI
+import Observation
+import Network
+
+/// Trạng thái hiển thị toàn app (@MainActor, Observation). Màn hình gọi AppStore,
+/// AppStore gọi repository/dịch vụ nền tảng. Offline-first: mọi luồng bán chạy không cần mạng.
+@MainActor
+@Observable
+final class AppStore {
+    // Hạ tầng
+    let repo: StoreRepository
+    let storeKit: StoreKitService
+    let hostService: LANHostService
+    let clientService: LANClientService
+    let printService: PrintService
+    let databasePath: String
+
+    // Trạng thái
+    var shops: [Shop] = []
+    var currentShop: Shop?
+    var role: Role = .owner
+    var cart: Cart?
+    var cartLines: [CartLine] = []
+    var products: [ProductWithBarcode] = []
+    var pendingOutboxCount: Int = 0
+    var todayRevenue: StoreRepository.DayRevenue?
+    var errorMessage: String?
+    var isReady = false
+
+    // Luồng quét/giỏ
+    var unknownCode: String?
+    var pricePrompt: PricePrompt?
+    var lastReceipt: Receipt?
+
+    struct PricePrompt: Identifiable {
+        var id: String { line.id }
+        var line: CartLine
+        var product: Product
+    }
+
+    enum ScanOutcome {
+        case added
+        case unknownCode(String)
+        case needsPriceDecision
+    }
+
+    var deviceId: String { DeviceIdentity.deviceId }
+    var isPro: Bool { storeKit.isPro }
+    var isStaff: Bool { role == .staff }
+    var isPairedStaff: Bool { KeychainStore.get(KeychainStore.pairedShopIdKey) != nil && isStaff }
+
+    var cartSubtotalVnd: Int64 {
+        (try? CheckoutCalculator.subtotal(lines: cartLines)) ?? 0
+    }
+    var cartItemCount: Int64 {
+        cartLines.reduce(0) { $0 + $1.quantity }
+    }
+
+    init() {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let path = support.appendingPathComponent("quaytaphoa.sqlite").path
+        self.databasePath = path
+        let database = (try? AppDatabase(path: path)) ?? (try! AppDatabase(inMemory: true))
+        let repo = StoreRepository(db: database)
+        self.repo = repo
+        self.storeKit = StoreKitService(repo: repo)
+        self.hostService = LANHostService(repo: repo)
+        self.clientService = LANClientService(repo: repo)
+        self.printService = PrintService(repo: repo)
+        if let savedRole = KeychainStore.get(KeychainStore.deviceRoleKey), let role = Role(rawValue: savedRole) {
+            self.role = role
+        }
+    }
+
+    func bootstrap() async {
+        storeKit.start()
+        reloadShops()
+        if let pairedId = KeychainStore.get(KeychainStore.pairedShopIdKey),
+           let paired = shops.first(where: { $0.id == pairedId }) {
+            selectShop(paired)
+        } else if let first = shops.first {
+            selectShop(first)
+        }
+        isReady = true
+    }
+
+    func reloadShops() {
+        shops = (try? repo.allShops()) ?? []
+    }
+
+    func selectShop(_ shop: Shop) {
+        currentShop = shop
+        if let pairedId = KeychainStore.get(KeychainStore.pairedShopIdKey), pairedId == shop.id {
+            role = .staff
+        } else if KeychainStore.get(KeychainStore.pairedShopIdKey) == nil {
+            role = .owner
+        }
+        reloadCart()
+        reloadProducts()
+        refreshDerived()
+    }
+
+    // MARK: - Cửa hàng (S02, S18)
+
+    func createShop(name: String, useDemoData: Bool) throws {
+        if !shops.isEmpty && !isPro {
+            throw DomainError.proRequired
+        }
+        let shop = try repo.createShop(name: name)
+        if useDemoData {
+            seedDemoProducts(shopId: shop.id)
+        }
+        reloadShops()
+        selectShop(shop)
+    }
+
+    /// Dữ liệu mẫu tách riêng — chỉ seed khi người dùng chọn (fixture chung qa-fixtures-v1).
+    func seedDemoProducts(shopId: String) {
+        let demo: [(String, String, Int64)] = [
+            ("000001", "Mì Hảo Hảo", 4500),
+            ("000002", "Coca-Cola", 10000),
+            ("000003", "Oreo", 15000),
+        ]
+        for (code, name, price) in demo {
+            _ = try? repo.createProduct(shopId: shopId, name: name, priceVnd: price, barcode: code)
+        }
+    }
+
+    // MARK: - Sản phẩm (S05, S06)
+
+    func reloadProducts(search: String = "", includeHidden: Bool = false) {
+        guard let shop = currentShop else { products = []; return }
+        products = (try? repo.products(shopId: shop.id, includeHidden: includeHidden, search: search)) ?? []
+    }
+
+    func saveProduct(existingId: String?, name: String, priceVnd: Int64, barcode: String?, isHidden: Bool) throws {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        guard !isStaff else { throw DomainError.permissionDenied }
+        if let existingId {
+            try repo.updateProduct(id: existingId, name: name, priceVnd: priceVnd, barcode: barcode, isHidden: isHidden)
+        } else {
+            _ = try repo.createProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: barcode)
+        }
+        reloadProducts(includeHidden: true)
+    }
+
+    // MARK: - Giỏ (S08, S09)
+
+    func reloadCart() {
+        guard let shop = currentShop else { cart = nil; cartLines = []; return }
+        cart = try? repo.cart(shopId: shop.id, deviceId: deviceId)
+        if let cart {
+            cartLines = (try? repo.cartLines(cartId: cart.id)) ?? []
+        }
+    }
+
+    func quantityInCart(productId: String) -> Int64 {
+        cartLines.first(where: { $0.productId == productId })?.quantity ?? 0
+    }
+
+    @discardableResult
+    func addProductToCart(_ item: ProductWithBarcode) -> ScanOutcome {
+        guard let cart else { return .unknownCode("") }
+        if let line = cartLines.first(where: { $0.productId == item.product.id }),
+           needsPricePrompt(cartUnitPriceVnd: line.unitPriceVndSnapshot, catalogPriceVnd: item.product.priceVnd) {
+            pricePrompt = PricePrompt(line: line, product: item.product)
+            return .needsPriceDecision
+        }
+        cartLines = (try? repo.addToCart(cartId: cart.id, product: item.product)) ?? cartLines
+        return .added
+    }
+
+    func resolvePricePrompt(applyNewPrice: Bool) {
+        guard let prompt = pricePrompt, let cart else { pricePrompt = nil; return }
+        if applyNewPrice {
+            try? repo.applyNewPriceToCartLine(lineId: prompt.line.id,
+                                              newPriceVnd: prompt.product.priceVnd, newName: prompt.product.name)
+        }
+        cartLines = (try? repo.addToCart(cartId: cart.id, product: prompt.product)) ?? cartLines
+        // addToCart giữ snapshot khi tăng số lượng; nếu chọn giá mới, snapshot đã được cập nhật ở trên.
+        pricePrompt = nil
+    }
+
+    /// Xử lý mã quét/nhập tay: tìm theo barcode (giữ số 0 đầu), mã lạ → owner thêm nhanh, staff báo cần chủ.
+    @discardableResult
+    func handleScannedCode(_ rawCode: String) -> ScanOutcome {
+        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty, let shop = currentShop else { return .unknownCode(code) }
+        if let found = try? repo.lookupBarcode(shopId: shop.id, code: code) {
+            if found.product.isHidden {
+                unknownCode = code
+                return .unknownCode(code)
+            }
+            return addProductToCart(found)
+        }
+        unknownCode = code
+        return .unknownCode(code)
+    }
+
+    func quickAddUnknownProduct(name: String, priceVnd: Int64) throws {
+        guard let shop = currentShop, let code = unknownCode else { return }
+        guard !isStaff else { throw DomainError.permissionDenied }
+        let created = try repo.createProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: code)
+        unknownCode = nil
+        reloadProducts()
+        addProductToCart(created)
+    }
+
+    func setQuantity(lineId: String, quantity: Int64) {
+        cartLines = (try? repo.setCartLineQuantity(lineId: lineId, quantity: quantity)) ?? cartLines
+    }
+
+    func clearCart() {
+        guard let cart else { return }
+        try? repo.clearCart(cartId: cart.id)
+        cartLines = []
+    }
+
+    // MARK: - Thanh toán (S10) → Bill (S11)
+
+    func checkout(discountVnd: Int64, method: PaymentMethod, cashReceivedVnd: Int64?, sellerConfirmed: Bool) throws -> Receipt {
+        guard let shop = currentShop, let cart else { throw DomainError.shopNotFound }
+        let detail = try repo.checkout(shop: shop, deviceId: deviceId, cartId: cart.id,
+                                       discountVnd: discountVnd, method: method,
+                                       cashReceivedVnd: cashReceivedVnd, sellerConfirmed: sellerConfirmed,
+                                       enqueueOutbox: isPairedStaff)
+        cartLines = []
+        let receipt = Receipt(shopName: shop.name, shopTimezone: shop.timezone,
+                              order: detail.order, lines: detail.lines, cancellation: detail.cancellation)
+        lastReceipt = receipt
+        refreshDerived()
+        if let snapshot = try? repo.widgetSnapshot(shopId: shop.id) {
+            WidgetSnapshotWriter.write(snapshot)
+        }
+        return receipt
+    }
+
+    func receipt(for orderId: String) throws -> Receipt {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        let detail = try repo.orderDetail(orderId: orderId)
+        return Receipt(shopName: shop.name, shopTimezone: shop.timezone,
+                       order: detail.order, lines: detail.lines, cancellation: detail.cancellation)
+    }
+
+    // MARK: - Đơn hàng / doanh thu (S12–S14)
+
+    func orderHistory(limit: Int, offset: Int) throws -> [Order] {
+        guard let shop = currentShop else { return [] }
+        return try repo.orderHistory(shopId: shop.id, deviceId: isStaff ? deviceId : nil, limit: limit, offset: offset)
+    }
+
+    func cancelOrder(orderId: String, reason: String) throws {
+        try repo.cancelOrder(orderId: orderId, reason: reason, actorDeviceId: deviceId, actorRole: role)
+        refreshDerived()
+        if let shop = currentShop, let snapshot = try? repo.widgetSnapshot(shopId: shop.id) {
+            WidgetSnapshotWriter.write(snapshot)
+        }
+    }
+
+    func refreshDerived() {
+        guard let shop = currentShop else { return }
+        let today = TimeUtil.businessDate(timezoneId: shop.timezone)
+        todayRevenue = try? repo.dayRevenue(shopId: shop.id, businessDate: today)
+        pendingOutboxCount = (try? repo.pendingOutboxCount(shopId: shop.id)) ?? 0
+    }
+
+    func pendingOrderIds() -> Set<String> {
+        guard let shop = currentShop else { return [] }
+        return (try? repo.pendingOutboxOrderIds(shopId: shop.id)) ?? []
+    }
+
+    // MARK: - Ghép quầy (S15–S17)
+
+    func startHosting() throws {
+        guard isPro else { throw DomainError.proRequired }
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        try hostService.startHosting(shop: shop)
+    }
+
+    func stopHosting() {
+        hostService.stopHosting()
+    }
+
+    func pairWithHost(endpoint: NWEndpoint, inviteCode: String) async throws {
+        _ = try await clientService.pair(endpoint: endpoint, inviteCode: inviteCode,
+                                         deviceName: clientService.deviceDisplayName, shopIdHint: nil)
+        // Client đã tạo shop local theo id của host và áp snapshot; chuyển vai trò staff.
+        if let hostShopId = clientService.lastCatalogShopId {
+            KeychainStore.set(Role.staff.rawValue, forKey: KeychainStore.deviceRoleKey)
+            role = .staff
+            reloadShops()
+            if let shop = shops.first(where: { $0.id == hostShopId }) {
+                selectShop(shop)
+            }
+        }
+    }
+
+    func syncNow(endpoint: NWEndpoint) async {
+        guard let shop = currentShop else { return }
+        await clientService.syncOutbox(endpoint: endpoint, shop: shop)
+        refreshDerived()
+    }
+
+    // MARK: - Backup (S20)
+
+    func exportBackup() throws -> Data {
+        try repo.exportBackup().encode()
+    }
+
+    func previewBackup(data: Data) throws -> BackupFile {
+        try BackupFile.decode(from: data)
+    }
+
+    /// Restore có bản an toàn: sao lưu file DB hiện tại trước khi thay dữ liệu.
+    func restoreBackup(_ file: BackupFile) throws {
+        let safetyPath = databasePath + ".safety-\(TimeUtil.nowMs())"
+        try? FileManager.default.copyItem(atPath: databasePath, toPath: safetyPath)
+        UserDefaults.standard.set(safetyPath, forKey: "lastSafetyBackupPath")
+        try repo.restoreBackup(file)
+        reloadShops()
+        if let first = shops.first { selectShop(first) }
+        if let shop = currentShop, let snapshot = try? repo.widgetSnapshot(shopId: shop.id) {
+            WidgetSnapshotWriter.write(snapshot)
+        }
+    }
+
+    // MARK: - In (S11, S21–S23)
+
+    func printReceipt(_ receipt: Receipt, profile: PrinterProfile) async -> PrintJob {
+        await printService.print(receipt: receipt, profile: profile)
+    }
+
+    func defaultPrinterProfile() -> PrinterProfile? {
+        guard let shop = currentShop else { return nil }
+        return (try? repo.printerProfiles(shopId: shop.id))?.first
+    }
+
+    // MARK: - Deep link widget
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme == "quaytaphoa" else { return }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if url.host == "shop", let shopId = parts.first,
+           let shop = shops.first(where: { $0.id == shopId }) {
+            selectShop(shop)
+        }
+    }
+}

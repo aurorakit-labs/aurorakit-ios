@@ -1,0 +1,406 @@
+import Foundation
+
+// Domain models — thuần Swift, không phụ thuộc SwiftUI/GRDB.
+// Tuân thủ docs/contracts/domain-v1.md. Tiền: Int64 VND. Thời gian: epoch milliseconds UTC.
+
+public enum Role: String, Codable, Sendable {
+    case owner
+    case staff
+}
+
+public enum PaymentMethod: String, Codable, Sendable {
+    case cash
+    case transfer
+}
+
+public enum OrderStatus: String, Codable, Sendable {
+    case paid
+    case cancelled
+}
+
+public enum PrintJobStatus: String, Codable, Sendable {
+    case queued
+    case sending
+    case sent
+    case failed
+    case unknown
+}
+
+public struct Shop: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var timezone: String
+    public var createdAtUtc: Int64
+    public var updatedAtUtc: Int64
+    public var catalogRevision: Int64
+
+    public init(id: String = UUID().uuidString, name: String, timezone: String = "Asia/Ho_Chi_Minh",
+                createdAtUtc: Int64 = TimeUtil.nowMs(), updatedAtUtc: Int64 = TimeUtil.nowMs(),
+                catalogRevision: Int64 = 0) {
+        self.id = id
+        self.name = name
+        self.timezone = timezone
+        self.createdAtUtc = createdAtUtc
+        self.updatedAtUtc = updatedAtUtc
+        self.catalogRevision = catalogRevision
+    }
+}
+
+public struct Product: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var shopId: String
+    public var name: String
+    public var priceVnd: Int64
+    public var isHidden: Bool
+    public var createdAtUtc: Int64
+    public var updatedAtUtc: Int64
+    public var revision: Int64
+
+    public init(id: String = UUID().uuidString, shopId: String, name: String, priceVnd: Int64,
+                isHidden: Bool = false, createdAtUtc: Int64 = TimeUtil.nowMs(),
+                updatedAtUtc: Int64 = TimeUtil.nowMs(), revision: Int64 = 0) {
+        self.id = id
+        self.shopId = shopId
+        self.name = name
+        self.priceVnd = priceVnd
+        self.isHidden = isHidden
+        self.createdAtUtc = createdAtUtc
+        self.updatedAtUtc = updatedAtUtc
+        self.revision = revision
+    }
+}
+
+public struct Barcode: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var shopId: String
+    public var productId: String
+    public var code: String
+
+    public init(id: String = UUID().uuidString, shopId: String, productId: String, code: String) {
+        self.id = id
+        self.shopId = shopId
+        self.productId = productId
+        self.code = code
+    }
+}
+
+/// Sản phẩm kèm mã vạch chính để hiển thị.
+public struct ProductWithBarcode: Equatable, Identifiable, Sendable {
+    public var product: Product
+    public var barcode: String?
+    public var id: String { product.id }
+    public init(product: Product, barcode: String?) {
+        self.product = product
+        self.barcode = barcode
+    }
+}
+
+public struct Cart: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var shopId: String
+    public var deviceId: String
+    public var updatedAtUtc: Int64
+    public var checkoutAttemptId: String?
+
+    public init(id: String = UUID().uuidString, shopId: String, deviceId: String,
+                updatedAtUtc: Int64 = TimeUtil.nowMs(), checkoutAttemptId: String? = nil) {
+        self.id = id
+        self.shopId = shopId
+        self.deviceId = deviceId
+        self.updatedAtUtc = updatedAtUtc
+        self.checkoutAttemptId = checkoutAttemptId
+    }
+}
+
+public struct CartLine: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var cartId: String
+    public var productId: String
+    public var productNameSnapshot: String
+    public var unitPriceVndSnapshot: Int64
+    public var quantity: Int64
+    public var addedAtUtc: Int64
+
+    public init(id: String = UUID().uuidString, cartId: String, productId: String,
+                productNameSnapshot: String, unitPriceVndSnapshot: Int64, quantity: Int64,
+                addedAtUtc: Int64 = TimeUtil.nowMs()) {
+        self.id = id
+        self.cartId = cartId
+        self.productId = productId
+        self.productNameSnapshot = productNameSnapshot
+        self.unitPriceVndSnapshot = unitPriceVndSnapshot
+        self.quantity = quantity
+        self.addedAtUtc = addedAtUtc
+    }
+
+    public var lineTotalVnd: Int64 {
+        let r = unitPriceVndSnapshot.multipliedReportingOverflow(by: quantity)
+        return r.overflow ? Int64.max : r.partialValue
+    }
+}
+
+public struct Order: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var shopId: String
+    public var deviceId: String
+    public var receiptNumber: Int64
+    public var status: OrderStatus
+    public var subtotalVnd: Int64
+    public var discountVnd: Int64
+    public var totalVnd: Int64
+    public var paymentMethod: PaymentMethod
+    public var cashReceivedVnd: Int64?
+    public var changeVnd: Int64?
+    public var checkoutAttemptId: String
+    public var createdAtUtc: Int64
+    public var businessDate: String
+
+    public init(id: String = UUID().uuidString, shopId: String, deviceId: String, receiptNumber: Int64,
+                status: OrderStatus = .paid, subtotalVnd: Int64, discountVnd: Int64, totalVnd: Int64,
+                paymentMethod: PaymentMethod, cashReceivedVnd: Int64? = nil, changeVnd: Int64? = nil,
+                checkoutAttemptId: String, createdAtUtc: Int64 = TimeUtil.nowMs(), businessDate: String) {
+        self.id = id
+        self.shopId = shopId
+        self.deviceId = deviceId
+        self.receiptNumber = receiptNumber
+        self.status = status
+        self.subtotalVnd = subtotalVnd
+        self.discountVnd = discountVnd
+        self.totalVnd = totalVnd
+        self.paymentMethod = paymentMethod
+        self.cashReceivedVnd = cashReceivedVnd
+        self.changeVnd = changeVnd
+        self.checkoutAttemptId = checkoutAttemptId
+        self.createdAtUtc = createdAtUtc
+        self.businessDate = businessDate
+    }
+}
+
+public struct OrderLine: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var orderId: String
+    public var productId: String?
+    public var productNameSnapshot: String
+    public var barcodeSnapshot: String?
+    public var unitPriceVnd: Int64
+    public var quantity: Int64
+    public var lineTotalVnd: Int64
+
+    public init(id: String = UUID().uuidString, orderId: String, productId: String?,
+                productNameSnapshot: String, barcodeSnapshot: String?, unitPriceVnd: Int64,
+                quantity: Int64, lineTotalVnd: Int64) {
+        self.id = id
+        self.orderId = orderId
+        self.productId = productId
+        self.productNameSnapshot = productNameSnapshot
+        self.barcodeSnapshot = barcodeSnapshot
+        self.unitPriceVnd = unitPriceVnd
+        self.quantity = quantity
+        self.lineTotalVnd = lineTotalVnd
+    }
+}
+
+public struct Cancellation: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var orderId: String
+    public var reason: String
+    public var actorDeviceId: String
+    public var actorRole: Role
+    public var createdAtUtc: Int64
+
+    public init(id: String = UUID().uuidString, orderId: String, reason: String,
+                actorDeviceId: String, actorRole: Role, createdAtUtc: Int64 = TimeUtil.nowMs()) {
+        self.id = id
+        self.orderId = orderId
+        self.reason = reason
+        self.actorDeviceId = actorDeviceId
+        self.actorRole = actorRole
+        self.createdAtUtc = createdAtUtc
+    }
+}
+
+public struct DeviceRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var shopId: String
+    public var displayName: String
+    public var role: Role
+    public var publicKeyFingerprint: String
+    public var pairedAtUtc: Int64
+    public var revokedAtUtc: Int64?
+    public var lastSeenAtUtc: Int64
+
+    public init(id: String, shopId: String, displayName: String, role: Role,
+                publicKeyFingerprint: String, pairedAtUtc: Int64 = TimeUtil.nowMs(),
+                revokedAtUtc: Int64? = nil, lastSeenAtUtc: Int64 = TimeUtil.nowMs()) {
+        self.id = id
+        self.shopId = shopId
+        self.displayName = displayName
+        self.role = role
+        self.publicKeyFingerprint = publicKeyFingerprint
+        self.pairedAtUtc = pairedAtUtc
+        self.revokedAtUtc = revokedAtUtc
+        self.lastSeenAtUtc = lastSeenAtUtc
+    }
+}
+
+public struct OutboxEvent: Codable, Equatable, Identifiable, Sendable {
+    public var id: String // eventId
+    public var shopId: String
+    public var deviceId: String
+    public var type: String
+    public var payloadJson: String
+    public var createdAtUtc: Int64
+    public var attemptCount: Int64
+    public var lastAttemptAtUtc: Int64?
+    public var ackedAtUtc: Int64?
+
+    public init(id: String = UUID().uuidString, shopId: String, deviceId: String, type: String,
+                payloadJson: String, createdAtUtc: Int64 = TimeUtil.nowMs(), attemptCount: Int64 = 0,
+                lastAttemptAtUtc: Int64? = nil, ackedAtUtc: Int64? = nil) {
+        self.id = id
+        self.shopId = shopId
+        self.deviceId = deviceId
+        self.type = type
+        self.payloadJson = payloadJson
+        self.createdAtUtc = createdAtUtc
+        self.attemptCount = attemptCount
+        self.lastAttemptAtUtc = lastAttemptAtUtc
+        self.ackedAtUtc = ackedAtUtc
+    }
+}
+
+public struct ProcessedEvent: Codable, Equatable, Sendable {
+    public var eventId: String
+    public var orderId: String?
+    public var processedAtUtc: Int64
+
+    public init(eventId: String, orderId: String?, processedAtUtc: Int64 = TimeUtil.nowMs()) {
+        self.eventId = eventId
+        self.orderId = orderId
+        self.processedAtUtc = processedAtUtc
+    }
+}
+
+public struct Entitlement: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var platform: String
+    public var productId: String
+    public var isPro: Bool
+    public var source: String
+    public var updatedAtUtc: Int64
+
+    public init(id: String = "entitlement", platform: String = "ios", productId: String,
+                isPro: Bool, source: String, updatedAtUtc: Int64 = TimeUtil.nowMs()) {
+        self.id = id
+        self.platform = platform
+        self.productId = productId
+        self.isPro = isPro
+        self.source = source
+        self.updatedAtUtc = updatedAtUtc
+    }
+}
+
+public struct PrinterProfile: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var shopId: String
+    public var displayName: String
+    public var paperWidthMm: Int64
+    public var transport: String // ble
+    public var modelName: String
+    public var encodingFallback: String // bitmap / native
+    public var peripheralIdentifier: String?
+
+    public init(id: String = UUID().uuidString, shopId: String, displayName: String,
+                paperWidthMm: Int64 = 58, transport: String = "ble", modelName: String = "",
+                encodingFallback: String = "bitmap", peripheralIdentifier: String? = nil) {
+        self.id = id
+        self.shopId = shopId
+        self.displayName = displayName
+        self.paperWidthMm = paperWidthMm
+        self.transport = transport
+        self.modelName = modelName
+        self.encodingFallback = encodingFallback
+        self.peripheralIdentifier = peripheralIdentifier
+    }
+}
+
+public struct PrintJob: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var orderId: String
+    public var printerProfileId: String?
+    public var status: PrintJobStatus
+    public var createdAtUtc: Int64
+    public var updatedAtUtc: Int64
+    public var errorCode: String?
+
+    public init(id: String = UUID().uuidString, orderId: String, printerProfileId: String? = nil,
+                status: PrintJobStatus = .queued, createdAtUtc: Int64 = TimeUtil.nowMs(),
+                updatedAtUtc: Int64 = TimeUtil.nowMs(), errorCode: String? = nil) {
+        self.id = id
+        self.orderId = orderId
+        self.printerProfileId = printerProfileId
+        self.status = status
+        self.createdAtUtc = createdAtUtc
+        self.updatedAtUtc = updatedAtUtc
+        self.errorCode = errorCode
+    }
+}
+
+public struct WidgetSnapshot: Codable, Equatable, Sendable {
+    public var shopId: String
+    public var shopName: String
+    public var businessDate: String
+    public var revenueVnd: Int64
+    public var orderCount: Int64
+    public var updatedAtUtc: Int64
+
+    public init(shopId: String, shopName: String, businessDate: String, revenueVnd: Int64,
+                orderCount: Int64, updatedAtUtc: Int64 = TimeUtil.nowMs()) {
+        self.shopId = shopId
+        self.shopName = shopName
+        self.businessDate = businessDate
+        self.revenueVnd = revenueVnd
+        self.orderCount = orderCount
+        self.updatedAtUtc = updatedAtUtc
+    }
+}
+
+/// Đơn kèm dòng và thông tin hủy — dùng cho phiếu, chi tiết đơn, LAN payload.
+public struct OrderDetail: Equatable, Sendable {
+    public var order: Order
+    public var lines: [OrderLine]
+    public var cancellation: Cancellation?
+    public init(order: Order, lines: [OrderLine], cancellation: Cancellation? = nil) {
+        self.order = order
+        self.lines = lines
+        self.cancellation = cancellation
+    }
+}
+
+public enum TimeUtil {
+    public static func nowMs() -> Int64 {
+        Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    public static func date(fromMs ms: Int64) -> Date {
+        Date(timeIntervalSince1970: Double(ms) / 1000)
+    }
+
+    /// Ngày nghiệp vụ yyyy-MM-dd theo múi giờ shop.
+    public static func businessDate(for date: Date = Date(), timezoneId: String) -> String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: timezoneId) ?? TimeZone(identifier: "Asia/Ho_Chi_Minh")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: date)
+    }
+
+    public static func displayTime(ms: Int64, timezoneId: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "vi_VN")
+        f.timeZone = TimeZone(identifier: timezoneId) ?? TimeZone(identifier: "Asia/Ho_Chi_Minh")
+        f.dateFormat = "HH:mm dd/MM/yyyy"
+        return f.string(from: date(fromMs: ms))
+    }
+}

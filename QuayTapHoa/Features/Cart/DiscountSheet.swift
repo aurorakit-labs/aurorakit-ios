@@ -1,56 +1,7 @@
-import SwiftUI
-
-/// Discount entry (domain-v1 §5): amount VND in 0 … subtotal.
-public struct DiscountSheet: View {
-    @Environment(AppStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    @State private var amountText = ""
-    @State private var formError: String?
-
-    public init() {}
-
-    public var body: some View {
-        NavigationStack {
-            Form {
-                Section("Giảm giá (VND)") {
-                    Text("Tạm tính: \(VND.format(store.subtotal))")
-                    TextField("Số tiền giảm", text: $amountText)
-                        .keyboardType(.numberPad)
-                    if let formError {
-                        Text(formError).foregroundStyle(Aqua.danger)
-                    }
-                }
-                Section {
-                    Button("Áp dụng") { apply() }
-                    Button("Bỏ giảm giá", role: .destructive) {
-                        store.applyDiscount(0)
-                        dismiss()
-                    }
-                }
-            }
-            .navigationTitle("Giảm giá")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Hủy") { dismiss() }
-                }
-            }
-            .onAppear {
-                amountText = store.cartDiscount > 0 ? "\(store.cartDiscount)" : ""
-            }
-        }
-    }
-
-    private func apply() {
-        guard let value = VND.parse(amountText) else {
-            formError = "Nhập số tiền giảm hợp lệ."
-            return
-        }
-        guard Money.isDiscountValid(value, subtotal: store.subtotal) else {
-            formError = "Giảm giá phải nằm trong 0 … \(VND.format(store.subtotal))."
-            return
-        }
-        store.applyDiscount(value)
-        dismiss()
-    }
-}
+// Tệp giữ chỗ sau hợp nhất M0 (GitHub) → M1–M4 (nhánh muse/m1-m4).
+//
+// Bản M0 trên main có triển khai tại đường dẫn này. Từ M1, chức năng tương ứng
+// nằm ở Features/Selling.swift (giảm giá trong CartView/CheckoutView).
+// Snapshot push không xóa được tệp trên nhánh đích, nên tệp này được giữ lại
+// dưới dạng comment-only để tránh trùng định nghĩa symbol khi hợp nhất.
+// Không thêm code vào đây; sửa ở tệp thay thế nêu trên.

@@ -5,7 +5,18 @@ DerivedData/
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
 QuayTapHoa.xcodeproj/
+xcuserdata/
+*.moved-aside
+*.xccheckout
+*.xcscmblueprint
+
 # SwiftPM
 .swiftpm/
+.build/
+Package.resolved
+
 # macOS
 .DS_Store
+
+# Logs
+*.log

@@ -1,0 +1,675 @@
+import SwiftUI
+
+/// Luồng bán lõi: S08 Quét → S09 Giỏ → S10 Thanh toán → S11 Bill → Đơn mới.
+struct SellingFlowView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [Step] = []
+    @State private var discountVnd: Int64 = 0
+    @State private var receipt: Receipt?
+
+    enum Step: Hashable {
+        case cart
+        case checkout
+        case bill
+    }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ScanView(onOpenCart: { path.append(.cart) })
+                .navigationDestination(for: Step.self) { step in
+                    switch step {
+                    case .cart:
+                        CartView(discountVnd: $discountVnd,
+                                 onCheckout: { path.append(.checkout) },
+                                 onContinueScanning: { path.removeAll() })
+                    case .checkout:
+                        CheckoutView(discountVnd: $discountVnd) { completed in
+                            receipt = completed
+                            path.append(.bill)
+                        }
+                    case .bill:
+                        if let receipt {
+                            BillView(receipt: receipt) {
+                                discountVnd = 0
+                                path.removeAll()
+                            }
+                        } else {
+                            EmptyStateView(systemImage: "receipt", title: "Chưa có phiếu",
+                                           message: "Hoàn tất thanh toán để xem phiếu bán hàng.")
+                        }
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Đóng") { dismiss() }
+                    }
+                }
+        }
+        .alert("Giá đã thay đổi", isPresented: Binding(
+            get: { store.pricePrompt != nil },
+            set: { if !$0 { store.resolvePricePrompt(applyNewPrice: false) } }
+        )) {
+            Button("Giữ giá trong giỏ") { store.resolvePricePrompt(applyNewPrice: false) }
+            Button("Dùng giá mới") { store.resolvePricePrompt(applyNewPrice: true) }
+        } message: {
+            if let prompt = store.pricePrompt {
+                Text("\(prompt.product.name) đang có giá \(Money.format(prompt.line.unitPriceVndSnapshot)) trong giỏ, giá danh mục là \(Money.format(prompt.product.priceVnd)). Áp dụng giá mới?")
+            }
+        }
+    }
+}
+
+/// S08 Quét mã: camera + nhập mã thủ công + thanh giỏ tạm tính.
+/// iPad: khi phần nội dung >= 720pt, giỏ hiện cạnh vùng quét.
+struct ScanView: View {
+    @Environment(AppStore.self) private var store
+    var onOpenCart: () -> Void
+    @State private var manualCode = ""
+    @State private var cameraDenied = false
+    @State private var searchText = ""
+    @State private var feedback: String?
+    @State private var showQuickAdd = false
+    @FocusState private var manualFocused: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let wide = geometry.size.width >= 720
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    scannerArea
+                    manualEntry
+                    searchResults
+                    Spacer(minLength: 0)
+                    if !wide {
+                        CartTotalBar(itemCount: store.cartItemCount, subtotalVnd: store.cartSubtotalVnd,
+                                     buttonTitle: "Xem giỏ", action: onOpenCart)
+                    }
+                }
+                if wide {
+                    Divider()
+                    cartSidePanel
+                        .frame(width: 340)
+                }
+            }
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Quét mã")
+        .sheet(isPresented: $showQuickAdd) {
+            QuickAddProductView(code: store.unknownCode ?? "") {
+                showQuickAdd = false
+                feedback = "Đã thêm sản phẩm vào giỏ."
+            }
+        }
+    }
+
+    private var scannerArea: some View {
+        ZStack {
+            if cameraDenied {
+                VStack(spacing: AppTheme.space12) {
+                    Image(systemName: "camera.slash.fill")
+                        .font(.system(size: 40))
+                        .foregroundStyle(AppTheme.palette.accentOrange)
+                    Text("Chưa có quyền camera")
+                        .font(.headline).foregroundStyle(.white)
+                    Text("Bạn vẫn bán được bằng cách nhập mã thủ công hoặc tìm sản phẩm bên dưới.")
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                    Button("Mở Cài đặt") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.palette.accentOrange)
+                    .frame(minHeight: AppTheme.minTouch)
+                }
+                .padding(AppTheme.space24)
+                .frame(maxWidth: .infinity)
+                .background(AppTheme.palette.scanBackground)
+            } else {
+                BarcodeScannerView(
+                    onCode: { code in handle(code) },
+                    onPermissionDenied: { cameraDenied = true }
+                )
+                .frame(height: 300)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusCard))
+                .padding(AppTheme.space12)
+            }
+        }
+    }
+
+    private var manualEntry: some View {
+        VStack(spacing: AppTheme.space8) {
+            HStack(spacing: AppTheme.space8) {
+                TextField("Nhập mã vạch thủ công", text: $manualCode)
+                    .keyboardType(.numbersAndPunctuation)
+                    .autocorrectionDisabled()
+                    .padding(AppTheme.space12)
+                    .frame(minHeight: AppTheme.minTouch)
+                    .background(AppTheme.palette.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                    .focused($manualFocused)
+                    .accessibilityLabel("Nhập mã vạch thủ công")
+                Button("Thêm") {
+                    handle(manualCode)
+                    manualCode = ""
+                }
+                .font(.headline)
+                .padding(.horizontal, AppTheme.space16)
+                .frame(minHeight: AppTheme.minTouch)
+                .foregroundStyle(AppTheme.palette.onPrimaryButton)
+                .background(AppTheme.palette.primaryButton)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                .accessibilityLabel("Thêm mã vào giỏ")
+            }
+            TextField("Tìm sản phẩm theo tên", text: $searchText)
+                .padding(AppTheme.space12)
+                .frame(minHeight: AppTheme.minTouch)
+                .background(AppTheme.palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                .accessibilityLabel("Tìm sản phẩm theo tên")
+                .onChange(of: searchText) { _, newValue in
+                    store.reloadProducts(search: newValue)
+                }
+            if let feedback {
+                Text(feedback)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.palette.success)
+                    .accessibilityLabel(feedback)
+            }
+        }
+        .padding(.horizontal, AppTheme.space12)
+    }
+
+    private var searchResults: some View {
+        List {
+            ForEach(store.products) { item in
+                ProductRow(item: item, quantityInCart: store.quantityInCart(productId: item.product.id)) {
+                    store.addProductToCart(item)
+                    feedback = "Đã thêm \(item.product.name)."
+                }
+            }
+        }
+        .listStyle(.plain)
+        .frame(minHeight: 160)
+    }
+
+    private var cartSidePanel: some View {
+        VStack(spacing: AppTheme.space12) {
+            Text("Giỏ hàng").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+            if store.cartLines.isEmpty {
+                Text("Giỏ trống. Quét mã để thêm hàng.")
+                    .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            } else {
+                ForEach(store.cartLines) { line in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(line.productNameSnapshot).font(.subheadline.weight(.medium))
+                            Text("\(Money.format(line.unitPriceVndSnapshot)) × \(line.quantity)")
+                                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        Spacer()
+                        MoneyText(vnd: line.lineTotalVnd, font: .money(.subheadline))
+                    }
+                }
+            }
+            Spacer()
+            CartTotalBar(itemCount: store.cartItemCount, subtotalVnd: store.cartSubtotalVnd,
+                         buttonTitle: "Xem giỏ", action: onOpenCart)
+        }
+        .padding(AppTheme.space12)
+        .background(AppTheme.palette.surface)
+    }
+
+    private func handle(_ code: String) {
+        switch store.handleScannedCode(code) {
+        case .added:
+            feedback = "Đã thêm vào giỏ."
+        case .needsPriceDecision:
+            feedback = nil
+        case .unknownCode(let unknown):
+            if store.isStaff {
+                feedback = "Mã \(unknown) chưa có trong danh mục. Hãy nhờ chủ quầy thêm hàng."
+            } else {
+                showQuickAdd = true
+            }
+        }
+    }
+}
+
+/// Mã lạ: chủ thêm tên/giá ngay (domain-v1 mục 4).
+struct QuickAddProductView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var code: String
+    var onAdded: () -> Void
+    @State private var name = ""
+    @State private var priceVnd: Int64 = 0
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Mã \(code) chưa có trong danh mục. Thêm nhanh để bán ngay.")
+                        .font(.subheadline)
+                    TextField("Tên sản phẩm", text: $name)
+                        .frame(minHeight: AppTheme.minTouch)
+                        .accessibilityLabel("Tên sản phẩm")
+                    MoneyField(title: "Giá bán", vnd: $priceVnd)
+                    if let errorText {
+                        Text(errorText).font(.caption).foregroundStyle(AppTheme.palette.error)
+                    }
+                }
+                Section {
+                    PrimaryButton(title: "Thêm và đưa vào giỏ", systemImage: "cart.badge.plus") {
+                        do {
+                            try store.quickAddUnknownProduct(name: name, priceVnd: priceVnd)
+                            onAdded()
+                            dismiss()
+                        } catch let error as DomainError {
+                            errorText = error.userMessage
+                        } catch {
+                            errorText = "Không thêm được sản phẩm. Hãy thử lại."
+                        }
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .navigationTitle("Thêm sản phẩm mới")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+/// S09 Giỏ hàng: chỉnh số lượng, giảm giá, tiếp tục quét.
+struct CartView: View {
+    @Environment(AppStore.self) private var store
+    @Binding var discountVnd: Int64
+    var onCheckout: () -> Void
+    var onContinueScanning: () -> Void
+    @State private var discountError: String?
+
+    private var totalVnd: Int64 {
+        max(0, store.cartSubtotalVnd - discountVnd)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if store.cartLines.isEmpty {
+                EmptyStateView(systemImage: "cart",
+                               title: "Giỏ hàng trống",
+                               message: "Quét mã hoặc tìm sản phẩm để thêm hàng vào giỏ.",
+                               buttonTitle: "Tiếp tục quét", action: onContinueScanning)
+                Spacer()
+            } else {
+                List {
+                    ForEach(store.cartLines) { line in
+                        HStack(spacing: AppTheme.space12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(line.productNameSnapshot)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(AppTheme.palette.textPrimary)
+                                MoneyText(vnd: line.unitPriceVndSnapshot, font: .money(.caption),
+                                          color: AppTheme.palette.textSecondary)
+                            }
+                            Spacer()
+                            QuantityStepper(quantity: line.quantity) { newQuantity in
+                                store.setQuantity(lineId: line.id, quantity: newQuantity)
+                            }
+                            MoneyText(vnd: line.lineTotalVnd, font: .money(.headline))
+                                .frame(minWidth: 84, alignment: .trailing)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                store.setQuantity(lineId: line.id, quantity: 0)
+                            } label: {
+                                Label("Xóa", systemImage: "trash")
+                            }
+                        }
+                    }
+                    Section("Giảm giá") {
+                        MoneyField(title: "Giảm giá (VND)", vnd: $discountVnd, errorText: discountError)
+                            .onChange(of: discountVnd) { _, newValue in
+                                discountError = newValue > store.cartSubtotalVnd
+                                    ? DomainError.discountExceedsSubtotal.userMessage : nil
+                            }
+                    }
+                    Section {
+                        HStack {
+                            Text("Tạm tính").foregroundStyle(AppTheme.palette.textSecondary)
+                            Spacer()
+                            MoneyText(vnd: store.cartSubtotalVnd)
+                        }
+                        if discountVnd > 0 {
+                            HStack {
+                                Text("Giảm giá").foregroundStyle(AppTheme.palette.textSecondary)
+                                Spacer()
+                                Text("-\(Money.format(discountVnd))").font(.money())
+                            }
+                        }
+                        HStack {
+                            Text("Tổng cộng").font(.headline)
+                            Spacer()
+                            MoneyText(vnd: totalVnd, font: .moneyTotal())
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+
+                VStack(spacing: AppTheme.space8) {
+                    PrimaryButton(title: "Thanh toán \(Money.format(totalVnd))", systemImage: "creditcard.fill",
+                                  isEnabled: discountError == nil, action: onCheckout)
+                    SecondaryButton(title: "Tiếp tục quét", systemImage: "barcode.viewfinder", action: onContinueScanning)
+                }
+                .padding(AppTheme.space12)
+            }
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Giỏ hàng")
+    }
+}
+
+/// S10 Thanh toán: tiền mặt/chuyển khoản, tiền khách đưa, tiền trả lại.
+/// Ghi rõ app không xác minh giao dịch ngân hàng — người bán xác nhận đã nhận đủ.
+struct CheckoutView: View {
+    @Environment(AppStore.self) private var store
+    @Binding var discountVnd: Int64
+    var onCompleted: (Receipt) -> Void
+    @State private var method: PaymentMethod = .cash
+    @State private var cashReceivedVnd: Int64 = 0
+    @State private var sellerConfirmed = false
+    @State private var errorText: String?
+    @State private var isSaving = false
+
+    private var totalVnd: Int64 {
+        max(0, store.cartSubtotalVnd - discountVnd)
+    }
+    private var changeVnd: Int64 {
+        cashReceivedVnd - totalVnd
+    }
+    private var canSave: Bool {
+        switch method {
+        case .cash: return cashReceivedVnd >= totalVnd && !store.cartLines.isEmpty
+        case .transfer: return sellerConfirmed && !store.cartLines.isEmpty
+        }
+    }
+
+    var body: some View {
+        Form {
+            Section("Tổng thanh toán") {
+                HStack {
+                    Text("Tạm tính").foregroundStyle(AppTheme.palette.textSecondary)
+                    Spacer()
+                    MoneyText(vnd: store.cartSubtotalVnd)
+                }
+                if discountVnd > 0 {
+                    HStack {
+                        Text("Giảm giá").foregroundStyle(AppTheme.palette.textSecondary)
+                        Spacer()
+                        Text("-\(Money.format(discountVnd))").font(.money())
+                    }
+                }
+                HStack {
+                    Text("Tổng cộng").font(.headline)
+                    Spacer()
+                    MoneyText(vnd: totalVnd, font: .moneyTotal())
+                }
+            }
+
+            Section("Phương thức") {
+                Picker("Phương thức thanh toán", selection: $method) {
+                    Text("Tiền mặt").tag(PaymentMethod.cash)
+                    Text("Chuyển khoản").tag(PaymentMethod.transfer)
+                }
+                .pickerStyle(.segmented)
+                .frame(minHeight: AppTheme.minTouch)
+            }
+
+            if method == .cash {
+                Section("Tiền mặt") {
+                    MoneyField(title: "Tiền khách đưa", vnd: $cashReceivedVnd,
+                               errorText: cashReceivedVnd > 0 && changeVnd < 0 ? DomainError.insufficientCash.userMessage : nil)
+                    HStack(spacing: AppTheme.space8) {
+                        ForEach(quickCashOptions, id: \.self) { amount in
+                            Button(Money.format(amount)) {
+                                cashReceivedVnd = amount
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, AppTheme.space12)
+                            .frame(minHeight: AppTheme.minTouch)
+                            .background(AppTheme.palette.selectedBackground)
+                            .foregroundStyle(AppTheme.palette.selectedText)
+                            .clipShape(Capsule())
+                        }
+                    }
+                    HStack {
+                        Text("Tiền trả lại").foregroundStyle(AppTheme.palette.textSecondary)
+                        Spacer()
+                        MoneyText(vnd: max(0, changeVnd), font: .money(.title3),
+                                  color: changeVnd >= 0 ? AppTheme.palette.success : AppTheme.palette.error)
+                    }
+                }
+            } else {
+                Section {
+                    Toggle("Tôi đã nhận đủ \(Money.format(totalVnd)) chuyển khoản", isOn: $sellerConfirmed)
+                        .frame(minHeight: AppTheme.minTouch)
+                } footer: {
+                    Text("App không xác minh giao dịch ngân hàng. Chỉ lưu đơn khi bạn đã kiểm tra và nhận đủ tiền.")
+                }
+            }
+
+            if let errorText {
+                Section {
+                    ErrorBanner(message: errorText)
+                }
+            }
+
+            Section {
+                PrimaryButton(title: "Lưu đơn và xem phiếu", systemImage: "checkmark.circle.fill",
+                              isLoading: isSaving, isEnabled: canSave) {
+                    save()
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+        }
+        .navigationTitle("Thanh toán")
+    }
+
+    private var quickCashOptions: [Int64] {
+        let total = totalVnd
+        var options: [Int64] = [total]
+        for step: Int64 in [5000, 10000, 20000, 50000, 100000, 200000, 500000] where step > total {
+            options.append(step)
+            if options.count >= 4 { break }
+        }
+        return options
+    }
+
+    private func save() {
+        isSaving = true
+        errorText = nil
+        do {
+            let receipt = try store.checkout(discountVnd: discountVnd, method: method,
+                                             cashReceivedVnd: method == .cash ? cashReceivedVnd : nil,
+                                             sellerConfirmed: sellerConfirmed)
+            isSaving = false
+            onCompleted(receipt)
+        } catch let error as DomainError {
+            isSaving = false
+            errorText = error.userMessage
+        } catch {
+            isSaving = false
+            errorText = "Không lưu được đơn. Giỏ hàng vẫn được giữ, hãy thử lại."
+        }
+    }
+}
+
+/// S11 Bill/Phiếu bán hàng. Không phải hóa đơn điện tử thuế.
+/// Trạng thái in: S11-S đã gửi dữ liệu in, S11-P chưa rõ kết quả in.
+struct BillView: View {
+    @Environment(AppStore.self) private var store
+    var receipt: Receipt
+    var onNewOrder: (() -> Void)? = nil
+    @State private var printJob: PrintJob?
+    @State private var isPrinting = false
+    @State private var shareFile: ShareableFile?
+    @State private var showPrinterSetup = false
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: AppTheme.space16) {
+                receiptCard
+                printStatus
+                VStack(spacing: AppTheme.space8) {
+                    PrimaryButton(title: "In bill", systemImage: "printer.fill", isLoading: isPrinting) {
+                        printBill()
+                    }
+                    HStack(spacing: AppTheme.space8) {
+                        ShareLink(item: receipt.plainText()) {
+                            Label("Chia sẻ", systemImage: "square.and.arrow.up")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: AppTheme.minTouch)
+                                .foregroundStyle(AppTheme.palette.selectedText)
+                                .background(AppTheme.palette.selectedBackground)
+                                .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                        }
+                        SecondaryButton(title: "Chia sẻ PDF", systemImage: "doc.richtext") {
+                            sharePDF()
+                        }
+                    }
+                    if let onNewOrder {
+                        SecondaryButton(title: "Đơn mới", systemImage: "plus.circle.fill", action: onNewOrder)
+                    }
+                }
+            }
+            .padding(AppTheme.space16)
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Phiếu bán hàng")
+        .navigationBarBackButtonHidden(onNewOrder != nil)
+        .sheet(item: $shareFile) { file in
+            ShareSheetView(url: file.url)
+        }
+        .sheet(isPresented: $showPrinterSetup) {
+            NavigationStack { PrintersView() }
+        }
+        .onAppear {
+            printJob = try? store.repo.latestPrintJob(orderId: receipt.order.id)
+            // Pro: tự động in sau khi lưu đơn (chỉ lần đầu xem phiếu, chưa có job in).
+            if store.isPro, printJob == nil, receipt.order.status == .paid,
+               let profile = store.defaultPrinterProfile() {
+                isPrinting = true
+                Task {
+                    printJob = await store.printReceipt(receipt, profile: profile)
+                    isPrinting = false
+                }
+            }
+        }
+    }
+
+    private var receiptCard: some View {
+        VStack(alignment: .leading, spacing: AppTheme.space8) {
+            Text(receipt.shopName).font(.title3.bold()).foregroundStyle(AppTheme.palette.textPrimary)
+            HStack {
+                Text("Phiếu #\(receipt.order.receiptNumber)").font(.headline)
+                Spacer()
+                if receipt.order.status == .cancelled {
+                    StatusBadge(text: "Đã hủy", systemImage: "xmark.circle.fill", color: AppTheme.palette.error)
+                } else {
+                    StatusBadge(text: "Đã thanh toán", systemImage: "checkmark.circle.fill", color: AppTheme.palette.success)
+                }
+            }
+            Text(TimeUtil.displayTime(ms: receipt.order.createdAtUtc, timezoneId: receipt.shopTimezone))
+                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            Divider()
+            ForEach(receipt.lines) { line in
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading) {
+                        Text(line.productNameSnapshot).font(.body.weight(.medium))
+                        Text("\(Money.format(line.unitPriceVnd)) × \(line.quantity)")
+                            .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                    Spacer()
+                    MoneyText(vnd: line.lineTotalVnd)
+                }
+            }
+            Divider()
+            HStack { Text("Tạm tính").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); MoneyText(vnd: receipt.order.subtotalVnd) }
+            if receipt.order.discountVnd > 0 {
+                HStack { Text("Giảm giá").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text("-\(Money.format(receipt.order.discountVnd))").font(.money()) }
+            }
+            HStack { Text("Tổng cộng").font(.headline); Spacer(); MoneyText(vnd: receipt.order.totalVnd, font: .moneyTotal()) }
+            switch receipt.order.paymentMethod {
+            case .cash:
+                if let cash = receipt.order.cashReceivedVnd {
+                    HStack { Text("Khách đưa").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); MoneyText(vnd: cash) }
+                }
+                if let change = receipt.order.changeVnd {
+                    HStack { Text("Tiền thừa").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); MoneyText(vnd: change) }
+                }
+            case .transfer:
+                HStack { Text("Thanh toán").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text("Chuyển khoản") }
+            }
+            if let cancellation = receipt.cancellation {
+                Divider()
+                Text("Đã hủy: \(cancellation.reason)").font(.subheadline).foregroundStyle(AppTheme.palette.error)
+            }
+            Divider()
+            Text("Phiếu bán hàng — không phải hóa đơn điện tử thuế.")
+                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+        }
+        .cardStyle()
+    }
+
+    @ViewBuilder
+    private var printStatus: some View {
+        if let printJob {
+            switch printJob.status {
+            case .sent:
+                StatusBadge(text: "Đã gửi dữ liệu in", systemImage: "printer.fill", color: AppTheme.palette.success)
+            case .unknown:
+                VStack(spacing: AppTheme.space8) {
+                    StatusBadge(text: "Chưa rõ kết quả in", systemImage: "questionmark.circle.fill", color: AppTheme.palette.accentOrange)
+                    Text("Hãy kiểm tra giấy trên máy in. Nếu chưa in được, bấm In bill để in lại.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+            case .failed:
+                StatusBadge(text: "In chưa thành công", systemImage: "exclamationmark.triangle.fill", color: AppTheme.palette.error)
+            case .queued, .sending:
+                StatusBadge(text: "Đang in…", systemImage: "printer", color: AppTheme.palette.selectedText)
+            }
+        }
+    }
+
+    private func printBill() {
+        guard let profile = store.defaultPrinterProfile() else {
+            showPrinterSetup = true
+            return
+        }
+        isPrinting = true
+        Task {
+            printJob = await store.printReceipt(receipt, profile: profile)
+            isPrinting = false
+        }
+    }
+
+    private func sharePDF() {
+        let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80)
+        let pageRect = CGRect(x: 0, y: 0, width: 420, height: max(300, image.size.height * 420 / max(1, image.size.width)))
+        let data = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
+            ctx.beginPage()
+            image.draw(in: pageRect)
+        }
+        if let url = ShareFileWriter.write(data, fileName: "phieu-\(receipt.order.receiptNumber).pdf") {
+            shareFile = ShareableFile(url: url)
+        }
+    }
+}
