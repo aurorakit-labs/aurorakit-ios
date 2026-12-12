@@ -24,8 +24,6 @@ SOURCE_ROOTS = ("QuayTapHoa", "QuayTapHoaWidget", "QuayTapHoaTests")
 STUB_PATHS = [
     "QuayTapHoa/App/AppStore.swift",
     "QuayTapHoa/Data/AppDatabase.swift",
-    "QuayTapHoa/Data/Models.swift",
-    "QuayTapHoa/Data/Money.swift",
     "QuayTapHoa/Features/Cart/CartView.swift",
     "QuayTapHoa/Features/Cart/CheckoutSheet.swift",
     "QuayTapHoa/Features/Cart/DiscountSheet.swift",
@@ -87,6 +85,18 @@ swift_files = disk_swift()
 for relpath in swift_files:
     if not any(relpath == root or relpath.startswith(root + "/") for root in SOURCE_ROOTS):
         errors.append(f"File Swift ngoài thư mục nguồn của target: {relpath}")
+
+# --- No duplicate Swift basenames within one target (Swift compiler rejects) ---
+for root in SOURCE_ROOTS:
+    seen = {}
+    for relpath in swift_files:
+        if relpath.startswith(root + "/"):
+            base = os.path.basename(relpath)
+            if base in seen:
+                errors.append(
+                    f"Tên file Swift trùng trong target {root}: {base} "
+                    f"({seen[base]} và {relpath})")
+            seen[base] = relpath
 
 # --- Stubs are comment-only ---
 for relpath in STUB_PATHS:
