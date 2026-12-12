@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// S01 Chào mừng → S02 Tạo cửa hàng. Nhân viên có thể tham gia quầy có sẵn (S15/S16).
 struct OnboardingView: View {
@@ -57,33 +58,82 @@ struct CreateShopView: View {
     @State private var useDemoData = false
     @State private var errorText: String?
     @State private var showPro = false
-    @State private var showProLimitAlert = false
-    @State private var showDatabaseAlert = false
-    @State private var createErrorAlert: String?
+    @State private var isCreating = false
+    @State private var activeAlert: CreateAlert?
+
+    /// Một hộp thoại duy nhất cho mọi tình huống: gắn nhiều .alert cùng view
+    /// khiến SwiftUI có thể không hiện hộp thoại nào.
+    private enum CreateAlert: Identifiable {
+        case proLimit
+        case databaseFallback
+        case failure(String)
+
+        var id: String {
+            switch self {
+            case .proLimit: return "proLimit"
+            case .databaseFallback: return "databaseFallback"
+            case .failure(let message): return "failure-\(message)"
+            }
+        }
+    }
+
+    private var alertTitle: String {
+        switch activeAlert {
+        case .proLimit: return "Cần gói Pro để thêm cửa hàng"
+        case .databaseFallback: return "Dữ liệu sẽ không được lưu"
+        case .failure, .none: return "Không tạo được cửa hàng"
+        }
+    }
+
+    private func alertMessage(_ alert: CreateAlert) -> String {
+        switch alert {
+        case .proLimit:
+            return "Bản miễn phí dùng 1 cửa hàng và bạn đang có \"\(existingShopName)\". Nâng cấp Pro Lifetime để thêm cửa hàng, hoặc vào cửa hàng hiện tại để bán tiếp."
+        case .databaseFallback:
+            return "App không mở được dữ liệu đã lưu trên máy nên đang chạy tạm. Cửa hàng tạo lúc này sẽ mất khi thoát app. Hãy chụp màn hình này gửi hỗ trợ và đừng xóa app."
+        case .failure(let message):
+            return message
+        }
+    }
 
     /// Bản miễn phí dùng 1 cửa hàng; thêm cửa hàng thứ hai cần Pro (domain-v1).
     private var proLimitReached: Bool { !store.shops.isEmpty && !store.isPro }
     private var existingShopName: String { store.currentShop?.name ?? store.shops.first?.name ?? "cửa hàng hiện tại" }
 
     private func doCreate() {
-        do {
-            try store.createShop(name: name, useDemoData: useDemoData)
-        } catch let error as DomainError {
-            #if DEBUG
-            print("QuayTapHoa: createShop DomainError \(error.code): \(error.userMessage)")
-            #endif
-            if error == .proRequired {
-                showProLimitAlert = true
-            } else {
-                errorText = error.userMessage
-                createErrorAlert = error.userMessage
+        #if DEBUG
+        print("QuayTapHoa: createShop tapped, name=\(name)")
+        #endif
+        isCreating = true
+        // Nhường một nhịp để nút kịp hiện trạng thái "Đang tạo..." trước khi ghi dữ liệu.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            do {
+                try store.createShop(name: name, useDemoData: useDemoData)
+                #if DEBUG
+                print("QuayTapHoa: createShop succeeded")
+                #endif
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch let error as DomainError {
+                #if DEBUG
+                print("QuayTapHoa: createShop DomainError \(error.code): \(error.userMessage)")
+                #endif
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                if error == .proRequired {
+                    activeAlert = .proLimit
+                } else {
+                    errorText = error.userMessage
+                    activeAlert = .failure(error.userMessage)
+                }
+            } catch {
+                #if DEBUG
+                print("QuayTapHoa: createShop error: \(error)")
+                #endif
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                errorText = "Không tạo được cửa hàng. Hãy thử lại."
+                activeAlert = .failure("Không tạo được cửa hàng: \(error.localizedDescription)")
             }
-        } catch {
-            #if DEBUG
-            print("QuayTapHoa: createShop error: \(error)")
-            #endif
-            errorText = "Không tạo được cửa hàng. Hãy thử lại."
-            createErrorAlert = "Không tạo được cửa hàng: \(error.localizedDescription)"
+            isCreating = false
         }
     }
 
@@ -130,12 +180,15 @@ struct CreateShopView: View {
                 Text("Sản phẩm mẫu: Mì Hảo Hảo, Coca-Cola, Oreo. Bạn có thể sửa hoặc ẩn sau.")
             }
             Section {
-                PrimaryButton(title: "Tạo cửa hàng", systemImage: "checkmark.circle.fill",
+                PrimaryButton(title: isCreating ? "Đang tạo cửa hàng..." : "Tạo cửa hàng",
+                              systemImage: "checkmark.circle.fill",
+                              isLoading: isCreating,
                               isEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     if proLimitReached {
-                        showProLimitAlert = true
+                        activeAlert = .proLimit
                     } else if store.databaseFallbackToMemory {
-                        showDatabaseAlert = true
+                        activeAlert = .databaseFallback
                     } else {
                         doCreate()
                     }
@@ -153,28 +206,25 @@ struct CreateShopView: View {
             }
         }
         .onAppear {
-            if proLimitReached { showProLimitAlert = true }
+            if proLimitReached { activeAlert = .proLimit }
         }
-        .alert("Cần gói Pro để thêm cửa hàng", isPresented: $showProLimitAlert) {
-            Button("Xem gói Pro") { showPro = true }
-            Button("Vào \(existingShopName)") { dismiss() }
-            Button("Đóng", role: .cancel) {}
-        } message: {
-            Text("Bản miễn phí dùng 1 cửa hàng và bạn đang có \"\(existingShopName)\". Nâng cấp Pro Lifetime để thêm cửa hàng, hoặc vào cửa hàng hiện tại để bán tiếp.")
-        }
-        .alert("Không tạo được cửa hàng", isPresented: Binding(
-            get: { createErrorAlert != nil },
-            set: { if !$0 { createErrorAlert = nil } }
-        )) {
-            Button("Đã hiểu", role: .cancel) { createErrorAlert = nil }
-        } message: {
-            Text(createErrorAlert ?? "")
-        }
-        .alert("Dữ liệu sẽ không được lưu", isPresented: $showDatabaseAlert) {
-            Button("Vẫn tạo để dùng thử") { doCreate() }
-            Button("Đóng", role: .cancel) {}
-        } message: {
-            Text("App không mở được dữ liệu đã lưu trên máy nên đang chạy tạm. Cửa hàng tạo lúc này sẽ mất khi thoát app. Hãy chụp màn hình này gửi hỗ trợ và đừng xóa app.")
+        .alert(alertTitle, isPresented: Binding(
+            get: { activeAlert != nil },
+            set: { if !$0 { activeAlert = nil } }
+        ), presenting: activeAlert) { alert in
+            switch alert {
+            case .proLimit:
+                Button("Xem gói Pro") { showPro = true }
+                Button("Vào \(existingShopName)") { dismiss() }
+                Button("Đóng", role: .cancel) {}
+            case .databaseFallback:
+                Button("Vẫn tạo để dùng thử") { doCreate() }
+                Button("Đóng", role: .cancel) {}
+            case .failure:
+                Button("Đã hiểu", role: .cancel) {}
+            }
+        } message: { alert in
+            Text(alertMessage(alert))
         }
         .sheet(isPresented: $showPro) {
             NavigationStack { ProView() }
