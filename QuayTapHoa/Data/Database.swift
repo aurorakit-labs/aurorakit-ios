@@ -167,6 +167,103 @@ public struct AppDatabase {
                 t.add(column: "productDescription", .text)
             }
         }
+        migrator.registerMigration("v3") { db in
+            try db.alter(table: "shop") { t in
+                t.add(column: "address", .text)
+                t.add(column: "phone", .text)
+            }
+            try db.alter(table: "cart") { t in
+                t.add(column: "reservedOrderCode", .text)
+                t.add(column: "reservedCounterCode", .text)
+                t.add(column: "reservedDailySequence", .integer)
+                t.add(column: "reservedBusinessDate", .text)
+            }
+            try db.alter(table: "orders") { t in
+                t.add(column: "orderCode", .text)
+                t.add(column: "counterCode", .text)
+                t.add(column: "dailySequence", .integer)
+                t.add(column: "customerName", .text)
+                t.add(column: "customerPhone", .text)
+                t.add(column: "customerNote", .text)
+                t.add(column: "paymentReference", .text)
+                t.add(column: "vietQrPayload", .text)
+                t.add(column: "paymentBankName", .text)
+                t.add(column: "paymentAccountName", .text)
+                t.add(column: "paymentAccountLast4", .text)
+            }
+            try db.alter(table: "device") { t in
+                t.add(column: "counterCode", .text)
+            }
+            try db.alter(table: "printer_profile") { t in
+                t.add(column: "host", .text)
+                t.add(column: "port", .integer).notNull().defaults(to: 9100)
+                t.add(column: "isEmulator", .boolean).notNull().defaults(to: false)
+            }
+            try db.create(table: "payment_account") { t in
+                t.column("shopId", .text).primaryKey().references("shop", onDelete: .cascade)
+                t.column("bankBin", .text).notNull()
+                t.column("bankName", .text).notNull()
+                t.column("accountNumber", .text).notNull()
+                t.column("accountName", .text).notNull()
+                t.column("enabled", .boolean).notNull().defaults(to: true)
+                t.column("updatedAtUtc", .integer).notNull()
+            }
+            try db.create(table: "order_sequence") { t in
+                t.column("shopId", .text).notNull()
+                t.column("deviceId", .text).notNull()
+                t.column("businessDate", .text).notNull()
+                t.column("lastSequence", .integer).notNull()
+                t.primaryKey(["shopId", "deviceId", "businessDate"])
+            }
+
+            // Điền mã đơn cho dữ liệu cũ: gán mã quầy theo thứ tự thiết bị xuất hiện trong từng shop,
+            // số thứ tự chạy riêng theo shop + thiết bị + ngày để không trùng khi nhiều quầy cùng bán.
+            let orderRows = try Row.fetchAll(db, sql: """
+                SELECT id, shopId, deviceId, businessDate FROM orders
+                ORDER BY shopId, createdAtUtc, id
+                """)
+            var counterByShopDevice: [String: String] = [:]
+            var nextCounterByShop: [String: Int] = [:]
+            var sequenceByGroup: [String: Int64] = [:]
+            for row in orderRows {
+                let orderId: String = row["id"]
+                let shopId: String = row["shopId"]
+                let deviceId: String = row["deviceId"]
+                let businessDate: String = row["businessDate"]
+                let deviceKey = shopId + "|" + deviceId
+                let counterCode: String
+                if let existing = counterByShopDevice[deviceKey] {
+                    counterCode = existing
+                } else {
+                    let next = (nextCounterByShop[shopId] ?? 0) + 1
+                    nextCounterByShop[shopId] = next
+                    counterCode = OrderCode.normalizedCounterCode("Q\(next)")
+                    counterByShopDevice[deviceKey] = counterCode
+                    try db.execute(sql: "UPDATE device SET counterCode = ? WHERE id = ? AND shopId = ?",
+                                   arguments: [counterCode, deviceId, shopId])
+                }
+                let groupKey = shopId + "|" + deviceId + "|" + businessDate
+                let sequence = (sequenceByGroup[groupKey] ?? 0) + 1
+                sequenceByGroup[groupKey] = sequence
+                let orderCode = OrderCode.make(businessDate: businessDate, counterCode: counterCode, dailySequence: sequence)
+                try db.execute(sql: """
+                    UPDATE orders SET orderCode = ?, counterCode = ?, dailySequence = ?, receiptNumber = ?,
+                        paymentReference = COALESCE(paymentReference, ?)
+                    WHERE id = ?
+                    """, arguments: [orderCode, counterCode, sequence, sequence, orderCode, orderId])
+            }
+            for (groupKey, lastSequence) in sequenceByGroup {
+                let parts = groupKey.split(separator: "|", maxSplits: 2).map(String.init)
+                guard parts.count == 3 else { continue }
+                try db.execute(sql: """
+                    INSERT INTO order_sequence (shopId, deviceId, businessDate, lastSequence) VALUES (?, ?, ?, ?)
+                    """, arguments: [parts[0], parts[1], parts[2], lastSequence])
+            }
+            try db.create(index: "orders_shop_order_code", on: "orders",
+                          columns: ["shopId", "orderCode"], unique: true)
+            try db.create(index: "orders_shop_device_date_seq", on: "orders",
+                          columns: ["shopId", "deviceId", "businessDate", "dailySequence"], unique: true)
+        }
         return migrator
     }
 }
@@ -178,16 +275,18 @@ struct ShopRecord: Codable, FetchableRecord, PersistableRecord {
     var id: String
     var name: String
     var timezone: String
+    var address: String?
+    var phone: String?
     var createdAtUtc: Int64
     var updatedAtUtc: Int64
     var catalogRevision: Int64
     init(_ s: Shop) {
-        id = s.id; name = s.name; timezone = s.timezone
+        id = s.id; name = s.name; timezone = s.timezone; address = s.address; phone = s.phone
         createdAtUtc = s.createdAtUtc; updatedAtUtc = s.updatedAtUtc; catalogRevision = s.catalogRevision
     }
     var domain: Shop {
-        Shop(id: id, name: name, timezone: timezone, createdAtUtc: createdAtUtc,
-             updatedAtUtc: updatedAtUtc, catalogRevision: catalogRevision)
+        Shop(id: id, name: name, timezone: timezone, address: address, phone: phone,
+             createdAtUtc: createdAtUtc, updatedAtUtc: updatedAtUtc, catalogRevision: catalogRevision)
     }
 }
 
@@ -231,13 +330,21 @@ struct CartRecord: Codable, FetchableRecord, PersistableRecord {
     var deviceId: String
     var updatedAtUtc: Int64
     var checkoutAttemptId: String?
+    var reservedOrderCode: String?
+    var reservedCounterCode: String?
+    var reservedDailySequence: Int64?
+    var reservedBusinessDate: String?
     init(_ c: Cart) {
         id = c.id; shopId = c.shopId; deviceId = c.deviceId
         updatedAtUtc = c.updatedAtUtc; checkoutAttemptId = c.checkoutAttemptId
+        reservedOrderCode = c.reservedOrderCode; reservedCounterCode = c.reservedCounterCode
+        reservedDailySequence = c.reservedDailySequence; reservedBusinessDate = c.reservedBusinessDate
     }
     var domain: Cart {
         Cart(id: id, shopId: shopId, deviceId: deviceId, updatedAtUtc: updatedAtUtc,
-             checkoutAttemptId: checkoutAttemptId)
+             checkoutAttemptId: checkoutAttemptId, reservedOrderCode: reservedOrderCode,
+             reservedCounterCode: reservedCounterCode, reservedDailySequence: reservedDailySequence,
+             reservedBusinessDate: reservedBusinessDate)
     }
 }
 
@@ -266,6 +373,9 @@ struct OrderRecord: Codable, FetchableRecord, PersistableRecord {
     var shopId: String
     var deviceId: String
     var receiptNumber: Int64
+    var orderCode: String?
+    var counterCode: String?
+    var dailySequence: Int64?
     var status: String
     var subtotalVnd: Int64
     var discountVnd: Int64
@@ -273,22 +383,41 @@ struct OrderRecord: Codable, FetchableRecord, PersistableRecord {
     var paymentMethod: String
     var cashReceivedVnd: Int64?
     var changeVnd: Int64?
+    var customerName: String?
+    var customerPhone: String?
+    var customerNote: String?
+    var paymentReference: String?
+    var vietQrPayload: String?
+    var paymentBankName: String?
+    var paymentAccountName: String?
+    var paymentAccountLast4: String?
     var checkoutAttemptId: String
     var createdAtUtc: Int64
     var businessDate: String
     init(_ o: Order) {
         id = o.id; shopId = o.shopId; deviceId = o.deviceId; receiptNumber = o.receiptNumber
+        orderCode = o.displayOrderCode; counterCode = o.counterCode; dailySequence = o.dailySequence
         status = o.status.rawValue; subtotalVnd = o.subtotalVnd; discountVnd = o.discountVnd
         totalVnd = o.totalVnd; paymentMethod = o.paymentMethod.rawValue
         cashReceivedVnd = o.cashReceivedVnd; changeVnd = o.changeVnd
+        customerName = o.customerName; customerPhone = o.customerPhone; customerNote = o.customerNote
+        paymentReference = o.paymentReference; vietQrPayload = o.vietQrPayload
+        paymentBankName = o.paymentBankName; paymentAccountName = o.paymentAccountName
+        paymentAccountLast4 = o.paymentAccountLast4
         checkoutAttemptId = o.checkoutAttemptId; createdAtUtc = o.createdAtUtc; businessDate = o.businessDate
     }
     var domain: Order {
         Order(id: id, shopId: shopId, deviceId: deviceId, receiptNumber: receiptNumber,
+              orderCode: orderCode ?? "", counterCode: counterCode ?? OrderCode.fallbackCounterCode(deviceId: deviceId),
+              dailySequence: dailySequence ?? receiptNumber,
               status: OrderStatus(rawValue: status) ?? .paid, subtotalVnd: subtotalVnd,
               discountVnd: discountVnd, totalVnd: totalVnd,
               paymentMethod: PaymentMethod(rawValue: paymentMethod) ?? .cash,
               cashReceivedVnd: cashReceivedVnd, changeVnd: changeVnd,
+              customerName: customerName, customerPhone: customerPhone, customerNote: customerNote,
+              paymentReference: paymentReference, vietQrPayload: vietQrPayload,
+              paymentBankName: paymentBankName, paymentAccountName: paymentAccountName,
+              paymentAccountLast4: paymentAccountLast4,
               checkoutAttemptId: checkoutAttemptId, createdAtUtc: createdAtUtc, businessDate: businessDate)
     }
 }
@@ -339,17 +468,20 @@ struct DeviceRecordRow: Codable, FetchableRecord, PersistableRecord {
     var shopId: String
     var displayName: String
     var role: String
+    var counterCode: String?
     var publicKeyFingerprint: String
     var pairedAtUtc: Int64
     var revokedAtUtc: Int64?
     var lastSeenAtUtc: Int64
     init(_ d: DeviceRecord) {
         id = d.id; shopId = d.shopId; displayName = d.displayName; role = d.role.rawValue
+        counterCode = d.counterCode
         publicKeyFingerprint = d.publicKeyFingerprint; pairedAtUtc = d.pairedAtUtc
         revokedAtUtc = d.revokedAtUtc; lastSeenAtUtc = d.lastSeenAtUtc
     }
     var domain: DeviceRecord {
         DeviceRecord(id: id, shopId: shopId, displayName: displayName, role: Role(rawValue: role) ?? .staff,
+                     counterCode: counterCode ?? OrderCode.fallbackCounterCode(deviceId: id),
                      publicKeyFingerprint: publicKeyFingerprint, pairedAtUtc: pairedAtUtc,
                      revokedAtUtc: revokedAtUtc, lastSeenAtUtc: lastSeenAtUtc)
     }
@@ -414,15 +546,39 @@ struct PrinterProfileRecord: Codable, FetchableRecord, PersistableRecord {
     var modelName: String
     var encodingFallback: String
     var peripheralIdentifier: String?
+    var host: String?
+    var port: Int64
+    var isEmulator: Bool
     init(_ p: PrinterProfile) {
         id = p.id; shopId = p.shopId; displayName = p.displayName; paperWidthMm = p.paperWidthMm
         transport = p.transport; modelName = p.modelName; encodingFallback = p.encodingFallback
-        peripheralIdentifier = p.peripheralIdentifier
+        peripheralIdentifier = p.peripheralIdentifier; host = p.host; port = p.port; isEmulator = p.isEmulator
     }
     var domain: PrinterProfile {
         PrinterProfile(id: id, shopId: shopId, displayName: displayName, paperWidthMm: paperWidthMm,
                        transport: transport, modelName: modelName, encodingFallback: encodingFallback,
-                       peripheralIdentifier: peripheralIdentifier)
+                       peripheralIdentifier: peripheralIdentifier, host: host, port: port, isEmulator: isEmulator)
+    }
+}
+
+struct PaymentAccountRecord: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "payment_account"
+    var shopId: String
+    var bankBin: String
+    var bankName: String
+    var accountNumber: String
+    var accountName: String
+    var enabled: Bool
+    var updatedAtUtc: Int64
+    init(_ c: PaymentAccountConfig) {
+        shopId = c.shopId; bankBin = c.bankBin; bankName = c.bankName
+        accountNumber = c.accountNumber; accountName = c.accountName
+        enabled = c.enabled; updatedAtUtc = c.updatedAtUtc
+    }
+    var domain: PaymentAccountConfig {
+        PaymentAccountConfig(shopId: shopId, bankBin: bankBin, bankName: bankName,
+                             accountNumber: accountNumber, accountName: accountName,
+                             enabled: enabled, updatedAtUtc: updatedAtUtc)
     }
 }
 

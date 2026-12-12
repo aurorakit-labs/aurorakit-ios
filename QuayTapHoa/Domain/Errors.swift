@@ -18,6 +18,9 @@ public enum DomainError: Error, Equatable, Sendable {
     case orderNotFound
     case orderAlreadyCancelled
     case transferNotConfirmed
+    case paymentAccountMissing
+    case paymentAccountInvalid(reason: String)
+    case customerInfoInvalid(reason: String)
     case overflow
 
     public var code: String {
@@ -38,6 +41,9 @@ public enum DomainError: Error, Equatable, Sendable {
         case .orderNotFound: return "ORDER_NOT_FOUND"
         case .orderAlreadyCancelled: return "ORDER_ALREADY_CANCELLED"
         case .transferNotConfirmed: return "TRANSFER_NOT_CONFIRMED"
+        case .paymentAccountMissing: return "PAYMENT_ACCOUNT_MISSING"
+        case .paymentAccountInvalid: return "PAYMENT_ACCOUNT_INVALID"
+        case .customerInfoInvalid: return "CUSTOMER_INFO_INVALID"
         case .overflow: return "INVALID_PRICE"
         }
     }
@@ -77,6 +83,12 @@ public enum DomainError: Error, Equatable, Sendable {
             return "Đơn này đã được hủy trước đó."
         case .transferNotConfirmed:
             return "Hãy xác nhận đã nhận đủ tiền chuyển khoản trước khi lưu đơn."
+        case .paymentAccountMissing:
+            return "Chưa cấu hình tài khoản nhận VietQR cho cửa hàng này."
+        case .paymentAccountInvalid(let reason):
+            return reason
+        case .customerInfoInvalid(let reason):
+            return reason
         case .overflow:
             return "Số tiền quá lớn, vượt giới hạn tính toán."
         }

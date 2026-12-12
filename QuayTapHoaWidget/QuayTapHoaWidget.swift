@@ -14,7 +14,7 @@ struct WidgetSnapshotData: Codable {
 }
 
 enum WidgetDataStore {
-    static let appGroupId = "group.com.quaytaphoa.app"
+    static let appGroupId = "group.com.tuanld.quaytaphoa.app"
     static let snapshotKey = "widgetSnapshot"
 
     static func load() -> WidgetSnapshotData? {

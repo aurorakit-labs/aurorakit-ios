@@ -259,8 +259,10 @@ final class LANHostService {
                     self.pendingPairRequest = nil
                     let device = DeviceRecord(id: envelope.deviceId, shopId: shop.id,
                                               displayName: envelope.payload.deviceName, role: .staff,
+                                              counterCode: "Q02",
                                               publicKeyFingerprint: fingerprint)
                     try? self.repo.upsertDevice(device)
+                    _ = try? self.repo.assignCounterCode(shopId: shop.id, deviceId: envelope.deviceId)
                     self.sendCatalog(to: connection, shop: shop, staffDeviceId: envelope.deviceId)
                     self.issueInviteCode()
                 },
@@ -292,9 +294,16 @@ final class LANHostService {
         if envelope.payload.lastCatalogRevision != currentRevision {
             sendCatalog(to: connection, shop: shop, staffDeviceId: envelope.deviceId)
         } else {
+            let counterCode = try? repo.assignCounterCode(shopId: shop.id, deviceId: envelope.deviceId)
+            let currentShop = (try? repo.shop(id: shop.id)) ?? shop
+            let paymentAccount = try? repo.paymentAccount(shopId: shop.id)
             connection.send(LANEnvelope(messageType: .hello, shopId: shop.id, deviceId: hostDeviceId,
-                                        payload: HelloPayload(deviceName: shop.name, appVersion: appVersion,
-                                                              lastCatalogRevision: currentRevision)))
+                                        payload: HelloPayload(deviceName: currentShop.name, appVersion: appVersion,
+                                                              lastCatalogRevision: currentRevision,
+                                                              counterCode: counterCode,
+                                                              shopProfile: ShopProfileDTO(shop: currentShop),
+                                                              paymentAccount: paymentAccount,
+                                                              includesPaymentAccount: true)))
         }
     }
 
@@ -334,7 +343,7 @@ final class LANHostService {
     }
 
     private func sendCatalog(to connection: LANConnection, shop: Shop, staffDeviceId: String) {
-        guard let snapshot = try? repo.catalogSnapshot(shopId: shop.id) else { return }
+        guard let snapshot = try? repo.catalogSnapshot(shopId: shop.id, staffDeviceId: staffDeviceId) else { return }
         connection.send(LANEnvelope(messageType: .catalogSnapshot, shopId: shop.id,
                                     deviceId: DeviceIdentity.deviceId, payload: snapshot))
     }
@@ -501,12 +510,26 @@ final class LANClientService {
             if let envelope = try? JSONDecoder().decode(LANEnvelope<CatalogSnapshotPayload>.self, from: data) {
                 lastCatalogShopId = envelope.shopId
                 // Tạo shop local theo id của host rồi áp snapshot trong transaction.
-                _ = try? repo.ensureShop(id: envelope.shopId, name: lastDiscoveredName ?? "Quầy chung")
+                _ = try? repo.ensureShop(id: envelope.shopId, name: envelope.payload.shopProfile?.name ?? lastDiscoveredName ?? "Quầy chung")
                 KeychainStore.set(envelope.shopId, forKey: KeychainStore.pairedShopIdKey)
                 KeychainStore.set(envelope.deviceId, forKey: KeychainStore.pairedHostDeviceIdKey)
+                if let counterCode = envelope.payload.counterCode {
+                    UserDefaults.standard.set(OrderCode.normalizedCounterCode(counterCode),
+                                              forKey: "counterCode.\(envelope.shopId)")
+                }
                 try? repo.applyCatalogSnapshot(shopId: envelope.shopId, snapshot: envelope.payload)
                 catalogWaiter?.resume(returning: envelope.payload)
                 catalogWaiter = nil
+            }
+        case .hello:
+            if let envelope = try? JSONDecoder().decode(LANEnvelope<HelloPayload>.self, from: data) {
+                if let counterCode = envelope.payload.counterCode {
+                    UserDefaults.standard.set(OrderCode.normalizedCounterCode(counterCode),
+                                              forKey: "counterCode.\(envelope.shopId)")
+                }
+                try? repo.applyShopSyncInfo(shopId: envelope.shopId, profile: envelope.payload.shopProfile,
+                                            paymentAccount: envelope.payload.paymentAccount,
+                                            includesPaymentAccount: envelope.payload.includesPaymentAccount ?? false)
             }
         case .catalogDelta:
             if let envelope = try? JSONDecoder().decode(LANEnvelope<CatalogDeltaPayload>.self, from: data),
@@ -521,7 +544,7 @@ final class LANClientService {
                     waiter.resume(throwing: LANClientError.pairingFailed)
                 }
             }
-        case .hello, .pair, .orderEvent:
+        case .pair, .orderEvent:
             break
         }
     }

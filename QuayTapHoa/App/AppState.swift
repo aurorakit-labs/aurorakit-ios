@@ -25,6 +25,7 @@ final class AppStore {
     var products: [ProductWithBarcode] = []
     var pendingOutboxCount: Int = 0
     var todayRevenue: StoreRepository.DayRevenue?
+    var paymentAccount: PaymentAccountConfig?
     var errorMessage: String?
     var isReady = false
 
@@ -46,6 +47,14 @@ final class AppStore {
     }
 
     var deviceId: String { DeviceIdentity.deviceId }
+    var counterCode: String {
+        guard let shop = currentShop else { return "Q01" }
+        if let stored = UserDefaults.standard.string(forKey: Self.counterCodeKey(shopId: shop.id)) {
+            return OrderCode.normalizedCounterCode(stored)
+        }
+        if isStaff { return OrderCode.fallbackCounterCode(deviceId: deviceId) }
+        return "Q01"
+    }
     var isPro: Bool { storeKit.isPro }
     var isStaff: Bool { role == .staff }
     var isPairedStaff: Bool { KeychainStore.get(KeychainStore.pairedShopIdKey) != nil && isStaff }
@@ -97,9 +106,27 @@ final class AppStore {
         } else if KeychainStore.get(KeychainStore.pairedShopIdKey) == nil {
             role = .owner
         }
+        if role == .owner {
+            UserDefaults.standard.set("Q01", forKey: Self.counterCodeKey(shopId: shop.id))
+        }
+        paymentAccount = try? repo.paymentAccount(shopId: shop.id)
         reloadCart()
         reloadProducts()
         refreshDerived()
+    }
+
+    static func counterCodeKey(shopId: String) -> String { "counterCode.\(shopId)" }
+
+    func storeCounterCode(_ code: String, shopId: String) {
+        UserDefaults.standard.set(OrderCode.normalizedCounterCode(code), forKey: Self.counterCodeKey(shopId: shopId))
+    }
+
+    func counterDisplayName(for order: Order) -> String {
+        if order.deviceId == deviceId { return "Quầy \(order.counterCode) (máy này)" }
+        if let device = try? repo.device(id: order.deviceId) {
+            return "Quầy \(order.counterCode) — \(device.displayName)"
+        }
+        return "Quầy \(order.counterCode)"
     }
 
     // MARK: - Cửa hàng (S02, S18)
@@ -109,11 +136,33 @@ final class AppStore {
             throw DomainError.proRequired
         }
         let shop = try repo.createShop(name: name)
+        storeCounterCode("Q01", shopId: shop.id)
         if useDemoData {
             seedDemoProducts(shopId: shop.id)
         }
         reloadShops()
         selectShop(shop)
+    }
+
+    func updateShopProfile(name: String, address: String?, phone: String?) throws {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        guard !isStaff else { throw DomainError.permissionDenied }
+        try repo.updateShopProfile(id: shop.id, name: name, address: address, phone: phone)
+        reloadShops()
+        if let updated = shops.first(where: { $0.id == shop.id }) { selectShop(updated) }
+    }
+
+    func savePaymentAccount(_ config: PaymentAccountConfig) throws {
+        guard !isStaff else { throw DomainError.permissionDenied }
+        try repo.savePaymentAccount(config)
+        paymentAccount = try? repo.paymentAccount(shopId: config.shopId)
+    }
+
+    func deletePaymentAccount() throws {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        guard !isStaff else { throw DomainError.permissionDenied }
+        try repo.deletePaymentAccount(shopId: shop.id)
+        paymentAccount = nil
     }
 
     /// Dữ liệu mẫu tách riêng — chỉ seed khi người dùng chọn (fixture chung qa-fixtures-v1).
@@ -224,14 +273,63 @@ final class AppStore {
 
     // MARK: - Thanh toán (S10) → Bill (S11)
 
-    func checkout(discountVnd: Int64, method: PaymentMethod, cashReceivedVnd: Int64?, sellerConfirmed: Bool) throws -> Receipt {
+    func reserveOrderCode() throws -> OrderReservation {
+        guard let shop = currentShop, let cart else { throw DomainError.shopNotFound }
+        let reservation = try repo.reserveOrderCode(shop: shop, deviceId: deviceId, cartId: cart.id,
+                                                    counterCode: counterCode)
+        reloadCart()
+        return reservation
+    }
+
+    /// Phiếu thanh toán QR in trước khi lưu đơn: dùng mã đơn đã giữ, chưa ghi vào lịch sử/doanh thu.
+    func paymentSlipReceipt(discountVnd: Int64, customerName: String?, customerPhone: String?,
+                            customerNote: String?) throws -> Receipt {
+        guard let shop = currentShop, let cart else { throw DomainError.shopNotFound }
+        guard let paymentAccount, paymentAccount.enabled else { throw DomainError.paymentAccountMissing }
+        let reservation = try reserveOrderCode()
+        let totals = try CheckoutCalculator.totals(lines: cartLines, discountVnd: discountVnd, method: .vietqr,
+                                                   cashReceivedVnd: nil, sellerConfirmed: true)
+        let payload = try VietQR.payload(config: paymentAccount, amountVnd: totals.totalVnd,
+                                         content: reservation.orderCode)
+        let now = TimeUtil.nowMs()
+        let order = Order(id: cart.checkoutAttemptId ?? UUID().uuidString, shopId: shop.id, deviceId: deviceId,
+                          receiptNumber: reservation.dailySequence, orderCode: reservation.orderCode,
+                          counterCode: reservation.counterCode, dailySequence: reservation.dailySequence,
+                          subtotalVnd: totals.subtotalVnd, discountVnd: totals.discountVnd, totalVnd: totals.totalVnd,
+                          paymentMethod: .vietqr,
+                          customerName: CustomerInfoValidator.normalizedName(customerName),
+                          customerPhone: try CustomerInfoValidator.normalizedPhone(customerPhone),
+                          customerNote: CustomerInfoValidator.normalizedNote(customerNote),
+                          paymentReference: reservation.orderCode, vietQrPayload: payload,
+                          paymentBankName: paymentAccount.normalized.bankName,
+                          paymentAccountName: paymentAccount.normalized.accountName,
+                          paymentAccountLast4: paymentAccount.normalized.accountLast4,
+                          checkoutAttemptId: cart.checkoutAttemptId ?? UUID().uuidString,
+                          createdAtUtc: now, businessDate: reservation.businessDate)
+        let lines = cartLines.map { line in
+            OrderLine(orderId: order.id, productId: line.productId,
+                      productNameSnapshot: line.productNameSnapshot,
+                      barcodeSnapshot: products.first(where: { $0.product.id == line.productId })?.barcode,
+                      unitPriceVnd: line.unitPriceVndSnapshot, quantity: line.quantity,
+                      lineTotalVnd: line.lineTotalVnd)
+        }
+        return Receipt(shopName: shop.name, shopTimezone: shop.timezone, shopAddress: shop.address,
+                       shopPhone: shop.phone, counterName: "Quầy \(counterCode) (máy này)",
+                       order: order, lines: lines, isPaymentSlip: true)
+    }
+
+    func checkout(discountVnd: Int64, method: PaymentMethod, cashReceivedVnd: Int64?, sellerConfirmed: Bool,
+                  customerName: String? = nil, customerPhone: String? = nil, customerNote: String? = nil) throws -> Receipt {
         guard let shop = currentShop, let cart else { throw DomainError.shopNotFound }
         let detail = try repo.checkout(shop: shop, deviceId: deviceId, cartId: cart.id,
                                        discountVnd: discountVnd, method: method,
                                        cashReceivedVnd: cashReceivedVnd, sellerConfirmed: sellerConfirmed,
-                                       enqueueOutbox: isPairedStaff)
+                                       enqueueOutbox: isPairedStaff, counterCode: counterCode,
+                                       customerName: customerName, customerPhone: customerPhone,
+                                       customerNote: customerNote, paymentAccount: paymentAccount)
         cartLines = []
-        let receipt = Receipt(shopName: shop.name, shopTimezone: shop.timezone,
+        let receipt = Receipt(shopName: shop.name, shopTimezone: shop.timezone, shopAddress: shop.address,
+                              shopPhone: shop.phone, counterName: counterDisplayName(for: detail.order),
                               order: detail.order, lines: detail.lines, cancellation: detail.cancellation)
         lastReceipt = receipt
         refreshDerived()
@@ -244,7 +342,8 @@ final class AppStore {
     func receipt(for orderId: String) throws -> Receipt {
         guard let shop = currentShop else { throw DomainError.shopNotFound }
         let detail = try repo.orderDetail(orderId: orderId)
-        return Receipt(shopName: shop.name, shopTimezone: shop.timezone,
+        return Receipt(shopName: shop.name, shopTimezone: shop.timezone, shopAddress: shop.address,
+                       shopPhone: shop.phone, counterName: counterDisplayName(for: detail.order),
                        order: detail.order, lines: detail.lines, cancellation: detail.cancellation)
     }
 
@@ -334,6 +433,14 @@ final class AppStore {
 
     func printReceipt(_ receipt: Receipt, profile: PrinterProfile) async -> PrintJob {
         await printService.print(receipt: receipt, profile: profile)
+    }
+
+    func printPaymentSlip(discountVnd: Int64, customerName: String?, customerPhone: String?,
+                          customerNote: String?) async throws -> PrintJob? {
+        guard let profile = defaultPrinterProfile() else { return nil }
+        let slip = try paymentSlipReceipt(discountVnd: discountVnd, customerName: customerName,
+                                          customerPhone: customerPhone, customerNote: customerNote)
+        return await printService.printPaymentSlip(receipt: slip, profile: profile)
     }
 
     func defaultPrinterProfile() -> PrinterProfile? {

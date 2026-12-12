@@ -154,6 +154,9 @@ Không đưa vào kho, giá vốn, công nợ, phân ca, backend riêng.
 | `BACKUP_INVALID` | File backup lỗi/khác phiên bản |
 | `PRINT_UNKNOWN` | Không rõ kết quả in |
 | `ORDER_ALREADY_CANCELLED` | Đơn đã hủy trước đó |
+| `PAYMENT_ACCOUNT_MISSING` | Chưa cấu hình tài khoản nhận VietQR |
+| `PAYMENT_ACCOUNT_INVALID` | Tài khoản nhận VietQR sai định dạng |
+| `CUSTOMER_INFO_INVALID` | Thông tin khách hàng sai định dạng |
 
 ## 18. Fixture bắt buộc
 
@@ -162,3 +165,38 @@ Quét ×5, ×2, ×1 → tổng **57.500đ**; khách đưa 100.000đ → thừa *
 Giảm 2.500đ → tổng **55.000đ**. Tiền mặt 54.999đ ở biến thể giảm giá: **không lưu đơn**.
 Chi tiết máy đọc được ở `qa-fixtures-v1.json` (scenario lõi + scenario mở rộng chuyển khoản,
 snapshot giá, hủy loại khỏi doanh thu, LAN replay dedupe).
+
+## 19. VietQR offline, mã đơn và nội dung phiếu (bổ sung cho §5, §6, §16)
+
+### 19.1 Phương thức thanh toán
+
+- Ba phương thức: `cash` (tiền mặt), `transfer` (chuyển khoản thủ công), `vietqr` (VietQR).
+- `transfer` và `vietqr` cùng quy tắc: người bán xác nhận đã nhận đủ tiền mới được lưu đơn; app không xác minh giao dịch ngân hàng. Thiếu xác nhận → `TRANSFER_NOT_CONFIRMED`.
+- Cấu hình tài khoản nhận VietQR theo shop: `bankBin` (6 chữ số), `bankName`, `accountNumber` (4–32 ký tự chữ/số), `accountName` (chuẩn hóa chữ in hoa không dấu, ≤ 50), `enabled`. Chỉ chủ quầy sửa; nhân viên nhận bản đồng bộ chỉ đọc qua LAN (§10 của lan-v1). Đây là thông tin nhận tiền công khai, được đưa vào backup.
+- Payload VietQR sinh offline theo EMVCo/NAPAS: tag `00`="01", `01`="12" (động), `38` gồm GUID `A000000727`, template thụ hưởng (BIN + số tài khoản), dịch vụ `QRIBFTTA`; `52`="0000", `53`="704", `54`=số tiền đồng nguyên, `58`="VN", `59`=tên chủ tài khoản, `60`="Vietnam", `62/08`=nội dung (mã đơn, ≤ 25 ký tự), `63`=CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) trên toàn bộ payload gồm cả `6304`.
+- Chưa cấu hình tài khoản hợp lệ mà chọn `vietqr` → `PAYMENT_ACCOUNT_MISSING`; cấu hình sai định dạng → `PAYMENT_ACCOUNT_INVALID`.
+- Đơn VietQR lưu snapshot: `paymentReference` (= mã đơn), `vietQrPayload`, `paymentBankName`, `paymentAccountName`, `paymentAccountLast4`. Phiếu cũ không đổi khi cấu hình tài khoản thay đổi.
+- Có thể in **phiếu thanh toán QR** trước khi lưu đơn (mã đơn đã giữ + số tiền hiện tại). Phiếu này không ghi lịch sử/doanh thu; đơn chỉ tồn tại sau khi người bán bấm “Đã nhận tiền”.
+
+### 19.2 Mã đơn chống trùng nhiều quầy
+
+- Định dạng: `HD-YYYYMMDD-Q##-####-CC` (23 ký tự, vừa giới hạn 25 ký tự của nội dung VietQR).
+- `Q##`: mã quầy do máy chủ cấp — `Q01` chủ quầy, `Q02`… nhân viên theo thứ tự ghép; không tái sử dụng trong cùng shop kể cả sau khi thu hồi thiết bị.
+- `####`: số thứ tự trong ngày của riêng quầy, cấp trong cùng transaction lưu đơn từ bộ đếm bền vững theo `(shopId, deviceId, businessDate)`. Hai quầy bán đồng thời khác nhau nhờ `Q##`; cùng quầy được transaction tuần tự hóa.
+- `CC`: hai số kiểm tra mod-97 kiểu IBAN: `98 − (số(YYYYMMDD + Q## + #### + "00") mod 97)`.
+- Chọn `transfer`/`vietqr`: app giữ mã đơn trước cho giỏ hiện tại (gắn `checkoutAttemptId`). Đổi giảm giá giữ mã, đổi số tiền QR. Đổi nội dung giỏ → giữ mã mới; số đã cấp không tái sử dụng.
+- Ràng buộc DB: duy nhất `(shopId, orderCode)` và `(shopId, deviceId, businessDate, dailySequence)`.
+- Máy chủ nhận đơn có `orderCode` trùng với `orderId` khác: vẫn lưu đơn, đổi mã thành `orderCode + "-R" + 4 ký tự đầu của orderId` (viết hoa, bỏ dấu gạch) để đối soát, không làm mất đơn.
+- Dữ liệu cũ khi migration: gán mã quầy theo thứ tự thiết bị xuất hiện trong shop, số thứ tự theo thời gian tạo đơn trong từng `(shop, device, businessDate)`, rồi sinh mã theo công thức trên.
+
+### 19.3 Thông tin khách hàng và cửa hàng
+
+- Đơn có trường tùy chọn `customerName` (≤ 80), `customerPhone` (8–15 chữ số), `customerNote` (≤ 160), nhập tại màn thanh toán. Sai định dạng SĐT → `CUSTOMER_INFO_INVALID`.
+- Shop có `address`/`phone` tùy chọn, in ở đầu phiếu. Chủ quầy sửa trong Cài đặt; đồng bộ sang nhân viên qua LAN.
+- Backup/LAN payload cũ thiếu các trường mới vẫn phải giải mã được (mặc định nil/rỗng).
+
+### 19.4 Nội dung và layout phiếu
+
+- Phiếu in nhiệt, PDF và văn bản chia sẻ dùng cùng nội dung: shop (tên/địa chỉ/SĐT), mã đơn, thời gian, quầy bán, trạng thái, khách hàng (hoặc “Khách lẻ”), SĐT/ghi chú nếu có, từng dòng hàng (tên, mã vạch nếu có, đơn giá × số lượng = thành tiền), tạm tính/giảm giá/tổng cộng, khối thanh toán (tiền mặt: khách đưa/thừa; chuyển khoản/VietQR: ngân hàng, chủ tài khoản, tài khoản che `••••` + 4 số cuối, nội dung chuyển khoản, ảnh QR khi có payload), lý do hủy nếu đã hủy, lời cảm ơn và dòng không phải hóa đơn điện tử thuế.
+- Layout phải **đo chữ thật và xuống dòng** theo khổ giấy (58mm = 384 chấm, 80mm = 576 chấm) hoặc khổ PDF; cấm cắt số tiền/mã đơn ở mép phải và cấm cắt dòng cuối bằng prefix cố định.
+- In QR: chế độ bitmap vẽ QR vào raster; chế độ chữ native dùng lệnh QR ESC/POS `GS ( k`. Transport gồm BLE và LAN TCP (mặc định cổng 9100) cho máy in mạng thật và phần mềm giả lập; hồ sơ giả lập chỉ tồn tại trong dữ liệu thiết bị dev.

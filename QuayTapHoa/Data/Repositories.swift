@@ -21,10 +21,13 @@ public struct StoreRepository {
     }
 
     @discardableResult
-    public func createShop(name: String, timezone: String = "Asia/Ho_Chi_Minh") throws -> Shop {
+    public func createShop(name: String, timezone: String = "Asia/Ho_Chi_Minh",
+                           address: String? = nil, phone: String? = nil) throws -> Shop {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw DomainError.invalidName }
-        let shop = Shop(name: trimmed, timezone: timezone)
+        let shop = Shop(name: trimmed, timezone: timezone,
+                        address: CustomerInfoValidator.normalizedNote(address),
+                        phone: CustomerInfoValidator.normalizedNote(phone))
         try queue.write { try ShopRecord(shop).insert($0) }
         return shop
     }
@@ -39,13 +42,53 @@ public struct StoreRepository {
     }
 
     public func renameShop(id: String, name: String) throws {
+        try updateShopProfile(id: id, name: name, address: nil, phone: nil, keepExistingContact: true)
+    }
+
+    public func updateShopProfile(id: String, name: String, address: String?, phone: String?,
+                                  keepExistingContact: Bool = false) throws {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw DomainError.invalidName }
         try queue.write { db in
             guard var record = try ShopRecord.fetchOne(db, key: id) else { throw DomainError.shopNotFound }
             record.name = trimmed
+            if !keepExistingContact {
+                record.address = CustomerInfoValidator.normalizedNote(address)
+                record.phone = CustomerInfoValidator.normalizedNote(phone)
+            }
             record.updatedAtUtc = TimeUtil.nowMs()
             try record.update(db)
+        }
+    }
+
+    // MARK: - Tài khoản nhận VietQR
+
+    public func paymentAccount(shopId: String) throws -> PaymentAccountConfig? {
+        try queue.read { try PaymentAccountRecord.fetchOne($0, key: shopId)?.domain }
+    }
+
+    public func savePaymentAccount(_ config: PaymentAccountConfig) throws {
+        var normalized = config.normalized
+        normalized.updatedAtUtc = TimeUtil.nowMs()
+        try normalized.validate()
+        try queue.write { try PaymentAccountRecord(normalized).save($0) }
+    }
+
+    public func deletePaymentAccount(shopId: String) throws {
+        try queue.write { db in
+            try db.execute(sql: "DELETE FROM payment_account WHERE shopId = ?", arguments: [shopId])
+        }
+    }
+
+    private func applyPaymentAccount(_ db: Database, shopId: String, config: PaymentAccountConfig?, included: Bool) throws {
+        guard included else { return }
+        if let config {
+            var normalized = config.normalized
+            normalized.shopId = shopId
+            try normalized.validate()
+            try PaymentAccountRecord(normalized).save(db)
+        } else {
+            try db.execute(sql: "DELETE FROM payment_account WHERE shopId = ?", arguments: [shopId])
         }
     }
 
@@ -235,15 +278,22 @@ public struct StoreRepository {
     public func clearCart(cartId: String) throws {
         try queue.write { db in
             try db.execute(sql: "DELETE FROM cart_line WHERE cartId = ?", arguments: [cartId])
-            try db.execute(sql: "UPDATE cart SET checkoutAttemptId = NULL, updatedAtUtc = ? WHERE id = ?",
-                           arguments: [TimeUtil.nowMs(), cartId])
+            try db.execute(sql: """
+                UPDATE cart SET checkoutAttemptId = NULL, reservedOrderCode = NULL,
+                    reservedCounterCode = NULL, reservedDailySequence = NULL, reservedBusinessDate = NULL,
+                    updatedAtUtc = ? WHERE id = ?
+                """, arguments: [TimeUtil.nowMs(), cartId])
         }
     }
 
     private func touchCart(_ db: Database, cartId: String) throws {
-        // Giỏ đổi nội dung thì attempt cũ không còn dùng lại được.
-        try db.execute(sql: "UPDATE cart SET updatedAtUtc = ?, checkoutAttemptId = NULL WHERE id = ?",
-                       arguments: [TimeUtil.nowMs(), cartId])
+        // Giỏ đổi nội dung thì attempt và mã đơn giữ trước không còn dùng lại được.
+        // Số thứ tự đã cấp vẫn nằm trong order_sequence nên không bị tái sử dụng.
+        try db.execute(sql: """
+            UPDATE cart SET updatedAtUtc = ?, checkoutAttemptId = NULL, reservedOrderCode = NULL,
+                reservedCounterCode = NULL, reservedDailySequence = NULL, reservedBusinessDate = NULL
+            WHERE id = ?
+            """, arguments: [TimeUtil.nowMs(), cartId])
     }
 
     /// checkoutAttemptId ổn định cho một lần chốt; sinh mới nếu giỏ đã đổi.
@@ -258,6 +308,48 @@ public struct StoreRepository {
         }
     }
 
+    private func allocateOrderReservation(_ db: Database, shop: Shop, deviceId: String,
+                                          counterCode: String, businessDate: String) throws -> OrderReservation {
+        let counter = OrderCode.normalizedCounterCode(counterCode)
+        let current = try Int64.fetchOne(db, sql: """
+            SELECT lastSequence FROM order_sequence WHERE shopId = ? AND deviceId = ? AND businessDate = ?
+            """, arguments: [shop.id, deviceId, businessDate]) ?? 0
+        let next = current + 1
+        try db.execute(sql: """
+            INSERT INTO order_sequence (shopId, deviceId, businessDate, lastSequence) VALUES (?, ?, ?, ?)
+            ON CONFLICT(shopId, deviceId, businessDate) DO UPDATE SET lastSequence = excluded.lastSequence
+            """, arguments: [shop.id, deviceId, businessDate, next])
+        return OrderReservation(
+            orderCode: OrderCode.make(businessDate: businessDate, counterCode: counter, dailySequence: next),
+            counterCode: counter, dailySequence: next, businessDate: businessDate
+        )
+    }
+
+    /// Giữ mã đơn trước khi khách quét VietQR. Mã gắn với giỏ hiện tại; giỏ đổi thì giữ mã mới.
+    public func reserveOrderCode(shop: Shop, deviceId: String, cartId: String, counterCode: String) throws -> OrderReservation {
+        try queue.write { db in
+            guard var cart = try CartRecord.fetchOne(db, key: cartId) else { throw DomainError.emptyCart }
+            let lineCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM cart_line WHERE cartId = ?", arguments: [cartId]) ?? 0
+            guard lineCount > 0 else { throw DomainError.emptyCart }
+            let businessDate = TimeUtil.businessDate(timezoneId: shop.timezone)
+            if let existing = cart.domain.reservation,
+               existing.businessDate == businessDate,
+               existing.counterCode == OrderCode.normalizedCounterCode(counterCode) {
+                return existing
+            }
+            if cart.checkoutAttemptId == nil { cart.checkoutAttemptId = UUID().uuidString }
+            let reservation = try allocateOrderReservation(db, shop: shop, deviceId: deviceId,
+                                                           counterCode: counterCode, businessDate: businessDate)
+            cart.reservedOrderCode = reservation.orderCode
+            cart.reservedCounterCode = reservation.counterCode
+            cart.reservedDailySequence = reservation.dailySequence
+            cart.reservedBusinessDate = reservation.businessDate
+            cart.updatedAtUtc = TimeUtil.nowMs()
+            try cart.update(db)
+            return reservation
+        }
+    }
+
     // MARK: - Thanh toán / lưu đơn
 
     /// Lưu đơn trong một transaction: order + lines + outbox (nếu staff đã ghép) + giải phóng giỏ.
@@ -265,7 +357,9 @@ public struct StoreRepository {
     @discardableResult
     public func checkout(shop: Shop, deviceId: String, cartId: String, discountVnd: Int64,
                          method: PaymentMethod, cashReceivedVnd: Int64?, sellerConfirmed: Bool,
-                         enqueueOutbox: Bool) throws -> OrderDetail {
+                         enqueueOutbox: Bool, counterCode: String = "Q01",
+                         customerName: String? = nil, customerPhone: String? = nil, customerNote: String? = nil,
+                         paymentAccount: PaymentAccountConfig? = nil) throws -> OrderDetail {
         let attemptId = try checkoutAttemptId(cartId: cartId)
         return try queue.write { db in
             if let existing = try OrderRecord.fetchOne(db, sql: "SELECT * FROM orders WHERE checkoutAttemptId = ?",
@@ -277,15 +371,54 @@ public struct StoreRepository {
             let totals = try CheckoutCalculator.totals(lines: lines, discountVnd: discountVnd, method: method,
                                                        cashReceivedVnd: cashReceivedVnd, sellerConfirmed: sellerConfirmed)
             let now = TimeUtil.nowMs()
-            let nextReceipt = (try Int64.fetchOne(db, sql: "SELECT COALESCE(MAX(receiptNumber), 0) FROM orders WHERE shopId = ?",
-                                                  arguments: [shop.id]) ?? 0) + 1
-            let order = Order(shopId: shop.id, deviceId: deviceId, receiptNumber: nextReceipt,
+            let businessDate = TimeUtil.businessDate(for: TimeUtil.date(fromMs: now), timezoneId: shop.timezone)
+            guard let cart = try CartRecord.fetchOne(db, key: cartId) else { throw DomainError.emptyCart }
+            let reservation: OrderReservation
+            if let reserved = cart.domain.reservation,
+               reserved.businessDate == businessDate,
+               reserved.counterCode == OrderCode.normalizedCounterCode(counterCode) {
+                reservation = reserved
+            } else {
+                reservation = try allocateOrderReservation(db, shop: shop, deviceId: deviceId,
+                                                           counterCode: counterCode, businessDate: businessDate)
+            }
+
+            var vietQrPayload: String?
+            var paymentBankName: String?
+            var paymentAccountName: String?
+            var paymentAccountLast4: String?
+            if method == .vietqr {
+                guard let paymentAccount, paymentAccount.enabled else { throw DomainError.paymentAccountMissing }
+                vietQrPayload = try VietQR.payload(config: paymentAccount, amountVnd: totals.totalVnd,
+                                                   content: reservation.orderCode)
+                let normalized = paymentAccount.normalized
+                paymentBankName = normalized.bankName
+                paymentAccountName = normalized.accountName
+                paymentAccountLast4 = normalized.accountLast4
+            } else if method == .transfer, let paymentAccount, paymentAccount.enabled {
+                let normalized = paymentAccount.normalized
+                paymentBankName = normalized.bankName
+                paymentAccountName = normalized.accountName
+                paymentAccountLast4 = normalized.accountLast4
+            }
+
+            let order = Order(shopId: shop.id, deviceId: deviceId, receiptNumber: reservation.dailySequence,
+                              orderCode: reservation.orderCode, counterCode: reservation.counterCode,
+                              dailySequence: reservation.dailySequence,
                               subtotalVnd: totals.subtotalVnd, discountVnd: totals.discountVnd, totalVnd: totals.totalVnd,
                               paymentMethod: method,
                               cashReceivedVnd: method == .cash ? cashReceivedVnd : nil,
                               changeVnd: totals.changeVnd,
+                              customerName: CustomerInfoValidator.normalizedName(customerName),
+                              customerPhone: try CustomerInfoValidator.normalizedPhone(customerPhone),
+                              customerNote: CustomerInfoValidator.normalizedNote(customerNote),
+                              paymentReference: method.isBankTransfer ? reservation.orderCode : nil,
+                              vietQrPayload: vietQrPayload,
+                              paymentBankName: paymentBankName,
+                              paymentAccountName: paymentAccountName,
+                              paymentAccountLast4: paymentAccountLast4,
                               checkoutAttemptId: attemptId, createdAtUtc: now,
-                              businessDate: TimeUtil.businessDate(for: TimeUtil.date(fromMs: now), timezoneId: shop.timezone))
+                              businessDate: businessDate)
             try OrderRecord(order).insert(db)
             var orderLines: [OrderLine] = []
             for line in lines {
@@ -308,7 +441,10 @@ public struct StoreRepository {
             try db.execute(sql: "DELETE FROM cart_line WHERE cartId = ?", arguments: [cartId])
             // Giữ checkoutAttemptId cho tới khi giỏ thay đổi (touchCart xóa attempt):
             // bấm đúp/replay cùng attempt trả về đơn cũ thay vì tạo đơn mới.
-            try db.execute(sql: "UPDATE cart SET updatedAtUtc = ? WHERE id = ?", arguments: [now, cartId])
+            try db.execute(sql: """
+                UPDATE cart SET updatedAtUtc = ?, reservedOrderCode = NULL, reservedCounterCode = NULL,
+                    reservedDailySequence = NULL, reservedBusinessDate = NULL WHERE id = ?
+                """, arguments: [now, cartId])
             try refreshWidgetSnapshot(db, shop: shop)
             return OrderDetail(order: order, lines: orderLines)
         }
@@ -453,6 +589,34 @@ public struct StoreRepository {
         try queue.write { try DeviceRecordRow(device).save($0) }
     }
 
+    /// Cấp mã quầy ổn định cho thiết bị nhân viên. Q01 dành cho chủ quầy; mã đã cấp không tái sử dụng.
+    @discardableResult
+    public func assignCounterCode(shopId: String, deviceId: String) throws -> String {
+        try queue.write { db in
+            if let existing = try DeviceRecordRow.fetchOne(db, key: deviceId), existing.shopId == shopId,
+               let code = existing.counterCode, !code.isEmpty {
+                return OrderCode.normalizedCounterCode(code)
+            }
+            var maxNumber = 1 // Q01 là chủ quầy.
+            let deviceCodes = try String.fetchAll(db, sql: "SELECT counterCode FROM device WHERE shopId = ? AND counterCode IS NOT NULL",
+                                                  arguments: [shopId])
+            for code in deviceCodes { maxNumber = max(maxNumber, OrderCode.counterNumber(code)) }
+            let orderCodes = try String.fetchAll(db, sql: "SELECT DISTINCT counterCode FROM orders WHERE shopId = ? AND counterCode IS NOT NULL",
+                                                 arguments: [shopId])
+            for code in orderCodes { maxNumber = max(maxNumber, OrderCode.counterNumber(code)) }
+            let assigned = OrderCode.normalizedCounterCode("Q\(maxNumber + 1)")
+            try db.execute(sql: "UPDATE device SET counterCode = ? WHERE id = ? AND shopId = ?",
+                           arguments: [assigned, deviceId, shopId])
+            return assigned
+        }
+    }
+
+    public func counterCode(shopId: String, deviceId: String) throws -> String? {
+        try queue.read { db in
+            try DeviceRecordRow.fetchOne(db, key: deviceId)?.counterCode
+        }
+    }
+
     public func revokeDevice(id: String) throws {
         try queue.write { db in
             guard var record = try DeviceRecordRow.fetchOne(db, key: id) else { return }
@@ -502,7 +666,22 @@ public struct StoreRepository {
                 return AckPayload(eventId: payload.eventId, orderId: processed.orderId ?? payload.order.id)
             }
             if try OrderRecord.fetchOne(db, key: payload.order.id) == nil {
-                try OrderRecord(payload.order).insert(db)
+                var orderToStore = payload.order
+                // Phòng thủ cuối: nếu mã đơn trùng với một đơn khác (thiết bị sao chép/khôi phục sai),
+                // máy chủ giữ nguyên đơn và gắn hậu tố đối soát thay vì làm mất đơn.
+                let conflicting = try OrderRecord.fetchOne(db, sql: """
+                    SELECT * FROM orders WHERE shopId = ? AND orderCode = ? AND id != ?
+                    """, arguments: [orderToStore.shopId, orderToStore.displayOrderCode, orderToStore.id])
+                if conflicting != nil {
+                    let suffix = String(orderToStore.id.replacingOccurrences(of: "-", with: "").prefix(4)).uppercased()
+                    orderToStore.orderCode = orderToStore.displayOrderCode + "-R" + suffix
+                }
+                try OrderRecord(orderToStore).insert(db)
+                try db.execute(sql: """
+                    INSERT INTO order_sequence (shopId, deviceId, businessDate, lastSequence) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(shopId, deviceId, businessDate)
+                    DO UPDATE SET lastSequence = MAX(lastSequence, excluded.lastSequence)
+                    """, arguments: [orderToStore.shopId, orderToStore.deviceId, orderToStore.businessDate, orderToStore.dailySequence])
                 for line in payload.lines {
                     try OrderLineRecord(line).insert(db)
                 }
@@ -522,8 +701,14 @@ public struct StoreRepository {
 
     // MARK: - Đồng bộ danh mục
 
-    public func catalogSnapshot(shopId: String) throws -> CatalogSnapshotPayload {
-        try queue.read { db in
+    public func catalogSnapshot(shopId: String, staffDeviceId: String? = nil) throws -> CatalogSnapshotPayload {
+        let assignedCounterCode: String?
+        if let staffDeviceId {
+            assignedCounterCode = try assignCounterCode(shopId: shopId, deviceId: staffDeviceId)
+        } else {
+            assignedCounterCode = nil
+        }
+        return try queue.read { db in
             guard let shop = try ShopRecord.fetchOne(db, key: shopId) else { throw DomainError.shopNotFound }
             let products = try ProductRecord.fetchAll(db, sql: "SELECT * FROM product WHERE shopId = ?",
                                                       arguments: [shopId])
@@ -535,7 +720,12 @@ public struct StoreRepository {
                                               productDescription: product.productDescription,
                                               barcodes: codes, isHidden: product.isHidden, revision: product.revision))
             }
-            return CatalogSnapshotPayload(revision: shop.catalogRevision, products: dtos)
+            let paymentAccount = try PaymentAccountRecord.fetchOne(db, key: shopId)?.domain
+            return CatalogSnapshotPayload(revision: shop.catalogRevision, products: dtos,
+                                          shopProfile: ShopProfileDTO(shop: shop.domain),
+                                          counterCode: assignedCounterCode,
+                                          paymentAccount: paymentAccount,
+                                          includesPaymentAccount: true)
         }
     }
 
@@ -554,9 +744,32 @@ public struct StoreRepository {
                     try BarcodeRecord(Barcode(shopId: shopId, productId: dto.id, code: code)).insert(db)
                 }
             }
+            if let profile = snapshot.shopProfile {
+                shop.name = profile.name
+                shop.timezone = profile.timezone
+                shop.address = profile.address
+                shop.phone = profile.phone
+            }
             shop.catalogRevision = snapshot.revision
             shop.updatedAtUtc = TimeUtil.nowMs()
             try shop.update(db)
+            try applyPaymentAccount(db, shopId: shopId, config: snapshot.paymentAccount,
+                                    included: snapshot.includesPaymentAccount ?? false)
+        }
+    }
+
+    public func applyShopSyncInfo(shopId: String, profile: ShopProfileDTO?, paymentAccount: PaymentAccountConfig?,
+                                  includesPaymentAccount: Bool) throws {
+        try queue.write { db in
+            if let profile, var shop = try ShopRecord.fetchOne(db, key: shopId) {
+                shop.name = profile.name
+                shop.timezone = profile.timezone
+                shop.address = profile.address
+                shop.phone = profile.phone
+                shop.updatedAtUtc = TimeUtil.nowMs()
+                try shop.update(db)
+            }
+            try applyPaymentAccount(db, shopId: shopId, config: paymentAccount, included: includesPaymentAccount)
         }
     }
 
@@ -650,7 +863,8 @@ public struct StoreRepository {
                 orders: try OrderRecord.fetchAll(db).map(\.domain),
                 orderLines: try OrderLineRecord.fetchAll(db).map(\.domain),
                 cancellations: try CancellationRecord.fetchAll(db).map(\.domain),
-                printerProfiles: try PrinterProfileRecord.fetchAll(db).map(\.domain)
+                printerProfiles: try PrinterProfileRecord.fetchAll(db).map(\.domain),
+                paymentAccounts: try PaymentAccountRecord.fetchAll(db).map(\.domain)
             )
         }
     }
@@ -662,16 +876,24 @@ public struct StoreRepository {
         try queue.write { db in
             for table in ["cancellation", "order_line", "orders", "cart_line", "cart", "barcode",
                           "product", "printer_profile", "print_job", "outbox", "processed_event",
-                          "device", "widget_snapshot", "shop"] {
+                          "device", "widget_snapshot", "payment_account", "order_sequence", "shop"] {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
             for shop in file.shops { try ShopRecord(shop).insert(db) }
             for product in file.products { try ProductRecord(product).insert(db) }
             for barcode in file.barcodes { try BarcodeRecord(barcode).insert(db) }
-            for order in file.orders { try OrderRecord(order).insert(db) }
+            for order in file.orders {
+                try OrderRecord(order).insert(db)
+                try db.execute(sql: """
+                    INSERT INTO order_sequence (shopId, deviceId, businessDate, lastSequence) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(shopId, deviceId, businessDate)
+                    DO UPDATE SET lastSequence = MAX(lastSequence, excluded.lastSequence)
+                    """, arguments: [order.shopId, order.deviceId, order.businessDate, order.dailySequence])
+            }
             for line in file.orderLines { try OrderLineRecord(line).insert(db) }
             for cancellation in file.cancellations { try CancellationRecord(cancellation).insert(db) }
             for profile in file.printerProfiles { try PrinterProfileRecord(profile).insert(db) }
+            for account in file.paymentAccounts { try PaymentAccountRecord(account.normalized).insert(db) }
             for shop in file.shops { try refreshWidgetSnapshot(db, shop: shop) }
         }
     }

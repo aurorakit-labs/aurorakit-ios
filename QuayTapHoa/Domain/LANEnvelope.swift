@@ -111,16 +111,46 @@ public enum LANFraming {
 
 // MARK: - Payloads
 
+public struct ShopProfileDTO: Codable, Equatable, Sendable {
+    public var name: String
+    public var timezone: String
+    public var address: String?
+    public var phone: String?
+
+    public init(name: String, timezone: String, address: String? = nil, phone: String? = nil) {
+        self.name = name
+        self.timezone = timezone
+        self.address = address
+        self.phone = phone
+    }
+
+    public init(shop: Shop) {
+        self.init(name: shop.name, timezone: shop.timezone, address: shop.address, phone: shop.phone)
+    }
+}
+
 public struct HelloPayload: Codable, Sendable {
     public var deviceName: String
     public var appVersion: String
     public var platform: String
     public var lastCatalogRevision: Int64
-    public init(deviceName: String, appVersion: String, platform: String = "ios", lastCatalogRevision: Int64) {
+    /// Máy chủ trả về mã quầy đã cấp cho thiết bị nhân viên (optional để tương thích bản cũ).
+    public var counterCode: String?
+    public var shopProfile: ShopProfileDTO?
+    public var paymentAccount: PaymentAccountConfig?
+    public var includesPaymentAccount: Bool?
+
+    public init(deviceName: String, appVersion: String, platform: String = "ios", lastCatalogRevision: Int64,
+                counterCode: String? = nil, shopProfile: ShopProfileDTO? = nil,
+                paymentAccount: PaymentAccountConfig? = nil, includesPaymentAccount: Bool? = nil) {
         self.deviceName = deviceName
         self.appVersion = appVersion
         self.platform = platform
         self.lastCatalogRevision = lastCatalogRevision
+        self.counterCode = counterCode
+        self.shopProfile = shopProfile
+        self.paymentAccount = paymentAccount
+        self.includesPaymentAccount = includesPaymentAccount
     }
 }
 
@@ -159,9 +189,22 @@ public struct CatalogProductDTO: Codable, Equatable, Sendable {
 public struct CatalogSnapshotPayload: Codable, Sendable {
     public var revision: Int64
     public var products: [CatalogProductDTO]
-    public init(revision: Int64, products: [CatalogProductDTO]) {
+    public var shopProfile: ShopProfileDTO?
+    /// Mã quầy máy chủ cấp riêng cho thiết bị nhận snapshot này.
+    public var counterCode: String?
+    public var paymentAccount: PaymentAccountConfig?
+    /// true nghĩa là paymentAccount nil là chủ quầy đã tắt/xóa cấu hình, không phải máy chủ bản cũ.
+    public var includesPaymentAccount: Bool?
+
+    public init(revision: Int64, products: [CatalogProductDTO], shopProfile: ShopProfileDTO? = nil,
+                counterCode: String? = nil, paymentAccount: PaymentAccountConfig? = nil,
+                includesPaymentAccount: Bool? = nil) {
         self.revision = revision
         self.products = products
+        self.shopProfile = shopProfile
+        self.counterCode = counterCode
+        self.paymentAccount = paymentAccount
+        self.includesPaymentAccount = includesPaymentAccount
     }
 }
 

@@ -58,7 +58,7 @@ def disk_swift():
 # --- project.yml ---
 yml = read("project.yml")
 for needle in ("name: QuayTapHoa", "QuayTapHoaWidget", "QuayTapHoaTests",
-               "com.quaytaphoa.app", "com.quaytaphoa.app.widget",
+               "com.tuanld.quaytaphoa.app", "com.tuanld.quaytaphoa.app.widget",
                "groue/GRDB.swift", 'from: "7.0.0"',
                "storeKitConfiguration: QuayTapHoa/Resources/QuayTapHoa.storekit",
                "type: app-extension", "embed: true"):

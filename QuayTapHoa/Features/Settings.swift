@@ -20,6 +20,18 @@ struct SettingsView: View {
                     Label("Doanh thu", systemImage: "chart.bar.fill")
                         .frame(minHeight: AppTheme.minTouch)
                 }
+                NavigationLink {
+                    ShopProfileView()
+                } label: {
+                    Label("Thông tin cửa hàng", systemImage: "building.2.fill")
+                        .frame(minHeight: AppTheme.minTouch)
+                }
+                NavigationLink {
+                    PaymentAccountView()
+                } label: {
+                    Label("Thanh toán VietQR", systemImage: "qrcode")
+                        .frame(minHeight: AppTheme.minTouch)
+                }
             }
             Section("Quầy và thiết bị") {
                 NavigationLink {
@@ -312,6 +324,209 @@ struct BackupView: View {
             errorText = error.userMessage
         } catch {
             errorText = "Khôi phục không thành công. Dữ liệu hiện tại vẫn an toàn."
+        }
+    }
+}
+
+/// Thông tin cửa hàng hiển thị trên phiếu/PDF.
+struct ShopProfileView: View {
+    @Environment(AppStore.self) private var store
+    @State private var name = ""
+    @State private var address = ""
+    @State private var phone = ""
+    @State private var message: String?
+    @State private var errorText: String?
+
+    var body: some View {
+        Form {
+            Section("Thông tin in trên phiếu") {
+                TextField("Tên cửa hàng", text: $name)
+                TextField("Địa chỉ", text: $address, axis: .vertical)
+                    .lineLimit(2...3)
+                TextField("Số điện thoại", text: $phone)
+                    .keyboardType(.phonePad)
+            }
+            if store.isStaff {
+                Section {
+                    Text("Thông tin cửa hàng do chủ quầy quản lý và đồng bộ qua quầy chung. Nhân viên chỉ xem.")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+            }
+            if let message {
+                Section { Text(message).foregroundStyle(AppTheme.palette.success) }
+            }
+            if let errorText {
+                Section { ErrorBanner(message: errorText) }
+            }
+            Section {
+                PrimaryButton(title: "Lưu thông tin cửa hàng", systemImage: "checkmark.circle.fill", isEnabled: !store.isStaff) {
+                    save()
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+        }
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
+        .navigationTitle("Thông tin cửa hàng")
+        .onAppear {
+            name = store.currentShop?.name ?? ""
+            address = store.currentShop?.address ?? ""
+            phone = store.currentShop?.phone ?? ""
+        }
+    }
+
+    private func save() {
+        errorText = nil
+        message = nil
+        do {
+            try store.updateShopProfile(name: name, address: address, phone: phone)
+            message = "Đã lưu. Phiếu và PDF mới sẽ hiện thông tin này."
+        } catch let error as DomainError {
+            errorText = error.userMessage
+        } catch {
+            errorText = "Không lưu được thông tin cửa hàng. Hãy thử lại."
+        }
+    }
+}
+
+/// Cấu hình tài khoản nhận VietQR offline. Chỉ chủ quầy sửa; nhân viên nhận bản đồng bộ chỉ đọc.
+struct PaymentAccountView: View {
+    @Environment(AppStore.self) private var store
+    @State private var selectedBin = VietQRBanks.common.first?.bin ?? "970436"
+    @State private var bankName = VietQRBanks.common.first?.name ?? "Vietcombank"
+    @State private var customBin = ""
+    @State private var accountNumber = ""
+    @State private var accountName = ""
+    @State private var enabled = true
+    @State private var message: String?
+    @State private var errorText: String?
+
+    private var effectiveBin: String {
+        customBin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? selectedBin : customBin.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var previewConfig: PaymentAccountConfig? {
+        guard let shop = store.currentShop else { return nil }
+        let config = PaymentAccountConfig(shopId: shop.id, bankBin: effectiveBin, bankName: bankName,
+                                          accountNumber: accountNumber, accountName: accountName,
+                                          enabled: enabled).normalized
+        return (try? config.validate()) != nil ? config : nil
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text("App tạo mã VietQR ngay trên máy, không cần Internet. Mỗi đơn có mã riêng gồm số tiền và mã đơn để đối soát với sao kê ngân hàng.")
+                    .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            }
+            Section("Tài khoản nhận tiền") {
+                Picker("Ngân hàng", selection: $selectedBin) {
+                    ForEach(VietQRBanks.common) { bank in
+                        Text(bank.name).tag(bank.bin)
+                    }
+                }
+                .onChange(of: selectedBin) { _, newValue in
+                    if let bank = VietQRBanks.bank(bin: newValue) { bankName = bank.name }
+                    customBin = ""
+                }
+                TextField("Tên ngân hàng", text: $bankName)
+                TextField("Mã BIN tùy chỉnh (nếu ngân hàng chưa có trong danh sách)", text: $customBin)
+                    .keyboardType(.numberPad)
+                TextField("Số tài khoản", text: $accountNumber)
+                    .keyboardType(.asciiCapable)
+                    .textInputAutocapitalization(.characters)
+                TextField("Tên chủ tài khoản", text: $accountName)
+                    .textInputAutocapitalization(.characters)
+                Toggle("Bật thanh toán VietQR", isOn: $enabled)
+            }
+            if let previewConfig, let payload = try? VietQR.staticPayload(config: previewConfig),
+               let qr = LabelRenderer.qrImage(code: payload, size: 220) {
+                Section("Mã QR tĩnh xem trước") {
+                    Image(uiImage: qr)
+                        .resizable()
+                        .interpolation(.none)
+                        .scaledToFit()
+                        .frame(maxWidth: 220, maxHeight: 220)
+                        .frame(maxWidth: .infinity)
+                    Text("Mã này chưa có số tiền/mã đơn. Khi thanh toán, app tạo mã động riêng cho từng đơn.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+            }
+            if store.isStaff {
+                Section {
+                    Text("Tài khoản nhận tiền do chủ quầy cấu hình và đồng bộ qua quầy chung. Nhân viên chỉ xem, không sửa được.")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+            }
+            if let message {
+                Section { Text(message).foregroundStyle(AppTheme.palette.success) }
+            }
+            if let errorText {
+                Section { ErrorBanner(message: errorText) }
+            }
+            Section {
+                PrimaryButton(title: "Lưu tài khoản VietQR", systemImage: "checkmark.circle.fill", isEnabled: !store.isStaff) {
+                    save()
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                if store.paymentAccount != nil {
+                    Button(role: .destructive) {
+                        delete()
+                    } label: {
+                        Label("Xóa cấu hình VietQR", systemImage: "trash")
+                    }
+                    .disabled(store.isStaff)
+                }
+            }
+        }
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
+        .navigationTitle("Thanh toán VietQR")
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        guard let config = store.paymentAccount else { return }
+        selectedBin = VietQRBanks.bank(bin: config.bankBin)?.bin ?? selectedBin
+        customBin = VietQRBanks.bank(bin: config.bankBin) == nil ? config.bankBin : ""
+        bankName = config.bankName
+        accountNumber = config.accountNumber
+        accountName = config.accountName
+        enabled = config.enabled
+    }
+
+    private func save() {
+        guard let shop = store.currentShop else { return }
+        errorText = nil
+        message = nil
+        do {
+            let config = PaymentAccountConfig(shopId: shop.id, bankBin: effectiveBin, bankName: bankName,
+                                              accountNumber: accountNumber, accountName: accountName,
+                                              enabled: enabled)
+            try store.savePaymentAccount(config)
+            load()
+            message = "Đã lưu. Màn thanh toán sẽ hiện VietQR theo từng đơn."
+        } catch let error as DomainError {
+            errorText = error.userMessage
+        } catch {
+            errorText = "Không lưu được tài khoản VietQR. Hãy kiểm tra lại số tài khoản."
+        }
+    }
+
+    private func delete() {
+        errorText = nil
+        message = nil
+        do {
+            try store.deletePaymentAccount()
+            accountNumber = ""
+            accountName = ""
+            message = "Đã xóa cấu hình VietQR khỏi cửa hàng này."
+        } catch let error as DomainError {
+            errorText = error.userMessage
+        } catch {
+            errorText = "Không xóa được cấu hình VietQR. Hãy thử lại."
         }
     }
 }
