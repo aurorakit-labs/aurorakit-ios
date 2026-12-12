@@ -114,6 +114,7 @@ struct ProductEditView: View {
     @Environment(\.dismiss) private var dismiss
     var existing: ProductWithBarcode?
     @State private var name = ""
+    @State private var productDescription = ""
     @State private var priceVnd: Int64 = 0
     @State private var barcode = ""
     @State private var isHidden = false
@@ -129,6 +130,10 @@ struct ProductEditView: View {
                     .frame(minHeight: AppTheme.minTouch)
                     .accessibilityLabel("Tên sản phẩm")
                 if let nameError { fieldError(nameError) }
+                TextField("Mô tả (không bắt buộc)", text: $productDescription, axis: .vertical)
+                    .lineLimit(1...3)
+                    .frame(minHeight: AppTheme.minTouch)
+                    .accessibilityLabel("Mô tả sản phẩm")
                 MoneyField(title: "Giá bán", vnd: $priceVnd, errorText: priceError)
                 TextField("Mã vạch (giữ số 0 đầu, ví dụ 000001)", text: $barcode)
                     .keyboardType(.numbersAndPunctuation)
@@ -165,6 +170,7 @@ struct ProductEditView: View {
         .onAppear {
             if let existing {
                 name = existing.product.name
+                productDescription = existing.product.productDescription ?? ""
                 priceVnd = existing.product.priceVnd
                 barcode = existing.barcode ?? ""
                 isHidden = existing.product.isHidden
@@ -185,7 +191,9 @@ struct ProductEditView: View {
         nameError = nil; priceError = nil; barcodeError = nil
         do {
             try store.saveProduct(existingId: existing?.product.id, name: name, priceVnd: priceVnd,
-                                  barcode: barcode.isEmpty ? nil : barcode, isHidden: isHidden)
+                                  barcode: barcode.isEmpty ? nil : barcode, isHidden: isHidden,
+                                  productDescription: productDescription)
+            dismissKeyboard()
             dismiss()
         } catch let error as DomainError {
             switch error {

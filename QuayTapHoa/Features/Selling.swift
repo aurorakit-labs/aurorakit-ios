@@ -245,8 +245,12 @@ struct QuickAddProductView: View {
     var code: String
     var onAdded: () -> Void
     @State private var name = ""
+    @State private var productDescription = ""
     @State private var priceVnd: Int64 = 0
     @State private var errorText: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable { case name, description }
 
     var body: some View {
         NavigationStack {
@@ -256,7 +260,15 @@ struct QuickAddProductView: View {
                         .font(.subheadline)
                     TextField("Tên sản phẩm", text: $name)
                         .frame(minHeight: AppTheme.minTouch)
+                        .focused($focusedField, equals: .name)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .description }
                         .accessibilityLabel("Tên sản phẩm")
+                    TextField("Mô tả (không bắt buộc)", text: $productDescription, axis: .vertical)
+                        .lineLimit(1...3)
+                        .frame(minHeight: AppTheme.minTouch)
+                        .focused($focusedField, equals: .description)
+                        .accessibilityLabel("Mô tả sản phẩm")
                     MoneyField(title: "Giá bán", vnd: $priceVnd)
                     if let errorText {
                         Text(errorText).font(.caption).foregroundStyle(AppTheme.palette.error)
@@ -265,7 +277,10 @@ struct QuickAddProductView: View {
                 Section {
                     PrimaryButton(title: "Thêm và đưa vào giỏ", systemImage: "cart.badge.plus") {
                         do {
-                            try store.quickAddUnknownProduct(name: name, priceVnd: priceVnd)
+                            try store.quickAddUnknownProduct(name: name, priceVnd: priceVnd,
+                                                             productDescription: productDescription)
+                            focusedField = nil
+                            dismissKeyboard()
                             onAdded()
                             dismiss()
                         } catch let error as DomainError {
@@ -281,9 +296,14 @@ struct QuickAddProductView: View {
             .navigationTitle("Thêm sản phẩm mới")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Hủy") { dismiss() }
+                    Button("Hủy") { focusedField = nil; dismissKeyboard(); dismiss() }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Xong") { focusedField = nil; dismissKeyboard() }
                 }
             }
+            .onAppear { focusedField = .name }
         }
     }
 }

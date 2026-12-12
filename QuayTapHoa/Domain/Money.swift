@@ -15,6 +15,17 @@ public enum Money {
         return (negative ? "-" : "") + grouped + " đ"
     }
 
+    /// Định dạng ngay khi đang gõ: chỉ giữ chữ số, nhóm hàng nghìn bằng dấu chấm,
+    /// bỏ số 0 ở đầu (trừ khi giá trị là 0). Trả "" khi không còn chữ số nào.
+    public static func groupedInput(_ text: String) -> String {
+        let digits = text.filter { $0.isNumber }
+        guard !digits.isEmpty else { return "" }
+        let trimmed = String(digits.drop(while: { $0 == "0" }))
+        guard !trimmed.isEmpty else { return "0" }
+        guard let value = Int64(trimmed) else { return trimmed }
+        return format(value).replacingOccurrences(of: " đ", with: "")
+    }
+
     /// Phân tích chuỗi người dùng nhập ("57.500", "57500", "57 500 đ") thành Int64 VND.
     /// Trả nil nếu không phải số nguyên không âm hợp lệ.
     public static func parse(_ text: String) -> Int64? {

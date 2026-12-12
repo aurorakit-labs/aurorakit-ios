@@ -97,10 +97,13 @@ public struct StoreRepository {
 
     /// Tạo sản phẩm. Barcode (nếu nhập) phải unique trong shop; giữ nguyên số 0 đầu.
     @discardableResult
-    public func createProduct(shopId: String, name: String, priceVnd: Int64, barcode: String?) throws -> ProductWithBarcode {
+    public func createProduct(shopId: String, name: String, priceVnd: Int64, barcode: String?,
+                              productDescription: String? = nil) throws -> ProductWithBarcode {
         try CheckoutCalculator.validateProduct(name: name, priceVnd: priceVnd)
         let code = barcode?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let product = Product(shopId: shopId, name: name.trimmingCharacters(in: .whitespacesAndNewlines), priceVnd: priceVnd)
+        let trimmedDescription = productDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let product = Product(shopId: shopId, name: name.trimmingCharacters(in: .whitespacesAndNewlines), priceVnd: priceVnd,
+                              productDescription: (trimmedDescription?.isEmpty == false) ? trimmedDescription : nil)
         try queue.write { db in
             if let code, !code.isEmpty {
                 let exists = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM barcode WHERE shopId = ? AND code = ?",
@@ -116,7 +119,8 @@ public struct StoreRepository {
         return ProductWithBarcode(product: product, barcode: (code?.isEmpty == false) ? code : nil)
     }
 
-    public func updateProduct(id: String, name: String, priceVnd: Int64, barcode: String?, isHidden: Bool) throws {
+    public func updateProduct(id: String, name: String, priceVnd: Int64, barcode: String?, isHidden: Bool,
+                              productDescription: String? = nil) throws {
         try CheckoutCalculator.validateProduct(name: name, priceVnd: priceVnd)
         let code = barcode?.trimmingCharacters(in: .whitespacesAndNewlines)
         try queue.write { db in
@@ -129,6 +133,8 @@ public struct StoreRepository {
             }
             record.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             record.priceVnd = priceVnd
+            let trimmedDescription = productDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
+            record.productDescription = (trimmedDescription?.isEmpty == false) ? trimmedDescription : nil
             record.isHidden = isHidden
             record.updatedAtUtc = TimeUtil.nowMs()
             record.revision += 1
@@ -526,6 +532,7 @@ public struct StoreRepository {
                 let codes = try String.fetchAll(db, sql: "SELECT code FROM barcode WHERE productId = ? ORDER BY code",
                                                 arguments: [product.id])
                 dtos.append(CatalogProductDTO(id: product.id, name: product.name, priceVnd: product.priceVnd,
+                                              productDescription: product.productDescription,
                                               barcodes: codes, isHidden: product.isHidden, revision: product.revision))
             }
             return CatalogSnapshotPayload(revision: shop.catalogRevision, products: dtos)
@@ -540,6 +547,7 @@ public struct StoreRepository {
             try db.execute(sql: "DELETE FROM product WHERE shopId = ?", arguments: [shopId])
             for dto in snapshot.products {
                 let product = Product(id: dto.id, shopId: shopId, name: dto.name, priceVnd: dto.priceVnd,
+                                      productDescription: dto.productDescription,
                                       isHidden: dto.isHidden, revision: dto.revision)
                 try ProductRecord(product).insert(db)
                 for code in dto.barcodes {
@@ -564,6 +572,7 @@ public struct StoreRepository {
                     try db.execute(sql: "DELETE FROM product WHERE id = ?", arguments: [change.productId])
                 } else if let dto = change.product {
                     let product = Product(id: dto.id, shopId: shopId, name: dto.name, priceVnd: dto.priceVnd,
+                                          productDescription: dto.productDescription,
                                           isHidden: dto.isHidden, revision: dto.revision)
                     try ProductRecord(product).save(db)
                     try db.execute(sql: "DELETE FROM barcode WHERE productId = ?", arguments: [dto.id])

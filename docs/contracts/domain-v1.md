@@ -98,7 +98,7 @@ Không đưa vào kho, giá vốn, công nợ, phân ca, backend riêng.
 | Bảng | Trường chính |
 |---|---|
 | `shop` | id, name, timezone, createdAtUtc, updatedAtUtc, catalogRevision |
-| `product` | id, shopId, name, priceVnd (>= 0), isHidden, createdAtUtc, updatedAtUtc, revision |
+| `product` | id, shopId, name, priceVnd (>= 0), productDescription (mô tả ngắn, không bắt buộc; máy/backup bản cũ thiếu trường này vẫn đọc được), isHidden, createdAtUtc, updatedAtUtc, revision |
 | `barcode` | id, shopId, productId, code (chuỗi, giữ số 0 đầu), unique theo (shopId, code) với mã đã nhập |
 | `cart` | id, shopId, deviceId, updatedAtUtc, checkoutAttemptId (nullable) |
 | `cart_line` | id, cartId, productId, productNameSnapshot, unitPriceVndSnapshot, quantity (> 0), addedAtUtc |

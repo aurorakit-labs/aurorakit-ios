@@ -51,18 +51,22 @@ public struct Product: Codable, Equatable, Identifiable, Sendable {
     public var shopId: String
     public var name: String
     public var priceVnd: Int64
+    /// Mô tả ngắn của sản phẩm (không bắt buộc). Optional để backup/LAN bản cũ vẫn đọc được.
+    public var productDescription: String?
     public var isHidden: Bool
     public var createdAtUtc: Int64
     public var updatedAtUtc: Int64
     public var revision: Int64
 
     public init(id: String = UUID().uuidString, shopId: String, name: String, priceVnd: Int64,
+                productDescription: String? = nil,
                 isHidden: Bool = false, createdAtUtc: Int64 = TimeUtil.nowMs(),
                 updatedAtUtc: Int64 = TimeUtil.nowMs(), revision: Int64 = 0) {
         self.id = id
         self.shopId = shopId
         self.name = name
         self.priceVnd = priceVnd
+        self.productDescription = productDescription
         self.isHidden = isHidden
         self.createdAtUtc = createdAtUtc
         self.updatedAtUtc = updatedAtUtc
