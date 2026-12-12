@@ -9,7 +9,8 @@ import Observation
 final class StoreKitService {
     static let proProductId = "com.quaytaphoa.app.pro"
 
-    private(set) var product: Product?
+    // StoreKit.Product, không phải model Product của app (trùng tên).
+    private(set) var product: StoreKit.Product?
     private(set) var isPro: Bool = false
     private(set) var isLoading = false
     var errorMessage: String?
@@ -26,7 +27,7 @@ final class StoreKitService {
 
     func start() {
         updatesTask = Task { [weak self] in
-            for await update in Transaction.updates {
+            for await update in StoreKit.Transaction.updates {
                 await self?.handle(update)
             }
         }
@@ -41,7 +42,7 @@ final class StoreKitService {
         isLoading = true
         defer { isLoading = false }
         do {
-            let products = try await Product.products(for: [Self.proProductId])
+            let products = try await StoreKit.Product.products(for: [Self.proProductId])
             product = products.first
         } catch {
             errorMessage = "Không tải được thông tin gói Pro. Hãy kiểm tra kết nối rồi thử lại."
@@ -51,7 +52,7 @@ final class StoreKitService {
 
     func refreshEntitlement() async {
         var entitled = false
-        for await result in Transaction.currentEntitlements {
+        for await result in StoreKit.Transaction.currentEntitlements {
             if case .verified(let transaction) = result, transaction.productID == Self.proProductId,
                transaction.revocationDate == nil {
                 entitled = true
@@ -90,7 +91,7 @@ final class StoreKitService {
         isLoading = true
         defer { isLoading = false }
         do {
-            try await AppStore.sync()
+            try await StoreKit.AppStore.sync()
             await refreshEntitlement()
             if !isPro {
                 errorMessage = "Không tìm thấy giao dịch Pro nào cho tài khoản này."
@@ -100,7 +101,7 @@ final class StoreKitService {
         }
     }
 
-    private func handle(_ verification: VerificationResult<Transaction>) async {
+    private func handle(_ verification: VerificationResult<StoreKit.Transaction>) async {
         guard case .verified(let transaction) = verification else { return }
         await refreshEntitlement()
         await transaction.finish()
