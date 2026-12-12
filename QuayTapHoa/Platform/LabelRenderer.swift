@@ -122,8 +122,16 @@ struct ShareableFile: Identifiable {
 
 enum ShareFileWriter {
     static func write(_ data: Data, fileName: String) -> URL? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        // Thư mục riêng + tên duy nhất mỗi lần chia sẻ: tránh share sheet đọc file cũ
+        // hoặc tranh chấp file khi chia sẻ liên tiếp cùng một phiếu.
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("share", isDirectory: true)
+        let base = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+        let uniqueName = ext.isEmpty ? "\(base)-\(UUID().uuidString.prefix(8))"
+                                     : "\(base)-\(UUID().uuidString.prefix(8)).\(ext)"
+        let url = directory.appendingPathComponent(uniqueName)
         do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
             return url
         } catch {

@@ -540,6 +540,7 @@ struct BillView: View {
     var onNewOrder: (() -> Void)? = nil
     @State private var printJob: PrintJob?
     @State private var isPrinting = false
+    @State private var isPreparingShare = false
     @State private var shareFile: ShareableFile?
     @State private var showPrinterSetup = false
 
@@ -561,9 +562,10 @@ struct BillView: View {
                                 .background(AppTheme.palette.selectedBackground)
                                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
                         }
-                        SecondaryButton(title: "Chia sẻ PDF", systemImage: "doc.richtext") {
+                        SecondaryButton(title: isPreparingShare ? "Đang tạo PDF…" : "Chia sẻ PDF", systemImage: "doc.richtext") {
                             sharePDF()
                         }
+                        .disabled(isPreparingShare)
                     }
                     if let onNewOrder {
                         SecondaryButton(title: "Đơn mới", systemImage: "plus.circle.fill", action: onNewOrder)
@@ -682,14 +684,23 @@ struct BillView: View {
     }
 
     private func sharePDF() {
-        let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80)
-        let pageRect = CGRect(x: 0, y: 0, width: 420, height: max(300, image.size.height * 420 / max(1, image.size.width)))
-        let data = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
-            ctx.beginPage()
-            image.draw(in: pageRect)
-        }
-        if let url = ShareFileWriter.write(data, fileName: "phieu-\(receipt.order.receiptNumber).pdf") {
-            shareFile = ShareableFile(url: url)
+        // Render bitmap + PDF ngoài luồng chính để không khựng giao diện (hang 0,4–0,5s).
+        let receipt = self.receipt
+        isPreparingShare = true
+        Task {
+            let url = await Task.detached(priority: .userInitiated) { () -> URL? in
+                let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80)
+                let pageRect = CGRect(x: 0, y: 0, width: 420, height: max(300, image.size.height * 420 / max(1, image.size.width)))
+                let data = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
+                    ctx.beginPage()
+                    image.draw(in: pageRect)
+                }
+                return ShareFileWriter.write(data, fileName: "phieu-\(receipt.order.receiptNumber).pdf")
+            }.value
+            isPreparingShare = false
+            if let url {
+                shareFile = ShareableFile(url: url)
+            }
         }
     }
 }

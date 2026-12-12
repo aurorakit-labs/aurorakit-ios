@@ -18,7 +18,8 @@ enum WidgetDataStore {
     static let snapshotKey = "widgetSnapshot"
 
     static func load() -> WidgetSnapshotData? {
-        guard let defaults = UserDefaults(suiteName: appGroupId),
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) != nil,
+              let defaults = UserDefaults(suiteName: appGroupId),
               let data = defaults.data(forKey: snapshotKey) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshotData.self, from: data)
     }
