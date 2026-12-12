@@ -166,6 +166,8 @@ struct ProductEditView: View {
                 .listRowBackground(Color.clear)
             }
         }
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle(existing == nil ? "Thêm sản phẩm" : "Thông tin sản phẩm")
         .onAppear {
             if let existing {

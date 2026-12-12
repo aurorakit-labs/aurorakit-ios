@@ -288,6 +288,12 @@ extension View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
+    /// Chạm vào vùng trống ngoài ô nhập để ẩn bàn phím.
+    /// Dùng simultaneousGesture để không chặn chạm vào nút/trường nhập.
+    func dismissKeyboardOnTap() -> some View {
+        simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
+    }
+
     func cardStyle() -> some View {
         self
             .padding(AppTheme.space16)
