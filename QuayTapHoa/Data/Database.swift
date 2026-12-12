@@ -264,6 +264,15 @@ public struct AppDatabase {
             try db.create(index: "orders_shop_device_date_seq", on: "orders",
                           columns: ["shopId", "deviceId", "businessDate", "dailySequence"], unique: true)
         }
+        migrator.registerMigration("v4") { db in
+            // Widget giàu thông tin hơn: chuỗi doanh thu 7 ngày + sản phẩm bán chạy hôm nay.
+            try db.alter(table: "widget_snapshot") { t in
+                t.add(column: "dailyRevenuesJson", .text)
+                t.add(column: "dailyOrderCountsJson", .text)
+                t.add(column: "topProductName", .text)
+                t.add(column: "topProductQuantity", .integer).notNull().defaults(to: 0)
+            }
+        }
         return migrator
     }
 }
@@ -610,12 +619,33 @@ struct WidgetSnapshotRecord: Codable, FetchableRecord, PersistableRecord {
     var revenueVnd: Int64
     var orderCount: Int64
     var updatedAtUtc: Int64
+    var dailyRevenuesJson: String?
+    var dailyOrderCountsJson: String?
+    var topProductName: String?
+    var topProductQuantity: Int64 = 0
     init(_ s: WidgetSnapshot) {
         shopId = s.shopId; shopName = s.shopName; businessDate = s.businessDate
         revenueVnd = s.revenueVnd; orderCount = s.orderCount; updatedAtUtc = s.updatedAtUtc
+        dailyRevenuesJson = Self.encode(s.dailyRevenues)
+        dailyOrderCountsJson = Self.encode(s.dailyOrderCounts)
+        topProductName = s.topProductName
+        topProductQuantity = s.topProductQuantity
     }
     var domain: WidgetSnapshot {
         WidgetSnapshot(shopId: shopId, shopName: shopName, businessDate: businessDate,
-                       revenueVnd: revenueVnd, orderCount: orderCount, updatedAtUtc: updatedAtUtc)
+                       revenueVnd: revenueVnd, orderCount: orderCount, updatedAtUtc: updatedAtUtc,
+                       dailyRevenues: Self.decode(dailyRevenuesJson),
+                       dailyOrderCounts: Self.decode(dailyOrderCountsJson),
+                       topProductName: topProductName, topProductQuantity: topProductQuantity)
+    }
+
+    private static func encode(_ values: [Int64]) -> String? {
+        guard let data = try? JSONEncoder().encode(values) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func decode(_ json: String?) -> [Int64] {
+        guard let json, let data = json.data(using: .utf8) else { return [] }
+        return (try? JSONDecoder().decode([Int64].self, from: data)) ?? []
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// S05 Danh mục sản phẩm. Tìm kiếm debounce ~200ms, hủy truy vấn cũ.
 struct ProductListView: View {
@@ -9,8 +10,52 @@ struct ProductListView: View {
     @State private var showAddProduct = false
     @State private var searchTask: Task<Void, Never>?
 
+    /// Tiêu đề lớn kèm nút chức năng ngang hàng: Quét mã để bán ngay, Thêm sản phẩm nổi bật.
+    private var headerBar: some View {
+        HStack(alignment: .center, spacing: AppTheme.space12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Sản phẩm")
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                Text("\(store.products.count) sản phẩm\(store.cartItemCount > 0 ? " · \(store.cartItemCount) món trong giỏ" : "")")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.palette.textSecondary)
+            }
+            Spacer()
+            Button {
+                onStartSelling()
+            } label: {
+                Image(systemName: "barcode.viewfinder")
+                    .font(.title3)
+                    .frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+                    .foregroundStyle(AppTheme.palette.selectedText)
+                    .background(AppTheme.palette.selectedBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+            }
+            .accessibilityLabel("Quét mã để bán hàng")
+            if !store.isStaff {
+                Button {
+                    showAddProduct = true
+                } label: {
+                    Label("Thêm", systemImage: "plus")
+                        .font(.headline)
+                        .padding(.horizontal, AppTheme.space12)
+                        .frame(minHeight: AppTheme.minTouch)
+                        .foregroundStyle(AppTheme.palette.onPrimaryButton)
+                        .background(AppTheme.palette.primaryButton)
+                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                }
+                .accessibilityLabel("Thêm sản phẩm")
+            }
+        }
+        .padding(.horizontal, AppTheme.space16)
+        .padding(.top, AppTheme.space8)
+        .padding(.bottom, AppTheme.space4)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            headerBar
             List {
                 if store.products.isEmpty {
                     EmptyStateView(systemImage: "shippingbox",
@@ -69,7 +114,9 @@ struct ProductListView: View {
             }
         }
         .background(AppTheme.palette.appBackground)
-        .navigationTitle("Sản phẩm")
+        // Tiêu đề lớn nằm trong headerBar để nút chức năng ngang hàng với chữ "Sản phẩm".
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -78,16 +125,6 @@ struct ProductListView: View {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                 }
                 .accessibilityLabel("Bộ lọc sản phẩm")
-            }
-            if !store.isStaff {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showAddProduct = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("Thêm sản phẩm")
-                }
             }
         }
         .sheet(isPresented: $showAddProduct) {
@@ -122,6 +159,8 @@ struct ProductEditView: View {
     @State private var priceError: String?
     @State private var barcodeError: String?
     @State private var showLabel = false
+    @State private var showBarcodeScanner = false
+    @State private var scannerDenied = false
 
     var body: some View {
         Form {
@@ -135,11 +174,30 @@ struct ProductEditView: View {
                     .frame(minHeight: AppTheme.minTouch)
                     .accessibilityLabel("Mô tả sản phẩm")
                 MoneyField(title: "Giá bán", vnd: $priceVnd, errorText: priceError)
-                TextField("Mã vạch (giữ số 0 đầu, ví dụ 000001)", text: $barcode)
-                    .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
-                    .frame(minHeight: AppTheme.minTouch)
-                    .accessibilityLabel("Mã vạch")
+                HStack(spacing: AppTheme.space8) {
+                    TextField("Mã vạch (giữ số 0 đầu, ví dụ 000001)", text: $barcode)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                        .frame(minHeight: AppTheme.minTouch)
+                        .accessibilityLabel("Mã vạch")
+                    Button {
+                        scannerDenied = false
+                        showBarcodeScanner = true
+                    } label: {
+                        Label("Quét mã", systemImage: "barcode.viewfinder")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, AppTheme.space12)
+                            .frame(minHeight: AppTheme.minTouch)
+                            .foregroundStyle(AppTheme.palette.selectedText)
+                            .background(AppTheme.palette.selectedBackground)
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                    }
+                    .buttonStyle(PressEffectButtonStyle())
+                    .accessibilityLabel("Quét mã vạch bằng camera")
+                }
+                if scannerDenied {
+                    fieldError("App chưa có quyền camera. Hãy cấp quyền trong Cài đặt hoặc nhập mã bằng tay.")
+                }
                 if let barcodeError { fieldError(barcodeError) }
             }
             if existing != nil {
@@ -181,6 +239,41 @@ struct ProductEditView: View {
         .sheet(isPresented: $showLabel) {
             if let existing {
                 NavigationStack { LabelView(item: existing) }
+            }
+        }
+        .sheet(isPresented: $showBarcodeScanner) {
+            NavigationStack {
+                ZStack {
+                    BarcodeScannerView(
+                        onCode: { code in
+                            barcode = code
+                            barcodeError = nil
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            showBarcodeScanner = false
+                        },
+                        onPermissionDenied: {
+                            scannerDenied = true
+                            showBarcodeScanner = false
+                        }
+                    )
+                    VStack {
+                        Spacer()
+                        Text("Đưa mã vạch vào khung hình để điền vào sản phẩm")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(AppTheme.space12)
+                            .background(.black.opacity(0.55))
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                            .padding(AppTheme.space16)
+                    }
+                }
+                .navigationTitle("Quét mã vạch")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Đóng") { showBarcodeScanner = false }
+                    }
+                }
             }
         }
     }
@@ -271,10 +364,44 @@ struct LabelView: View {
 }
 
 /// Chia sẻ file qua UIActivityViewController (giao diện hệ thống).
+/// Kèm nguồn dữ liệu có tiêu đề + loại file rõ ràng để share sheet nhận diện đúng PDF/PNG,
+/// tránh hệ thống phải dò loại file (nguồn của các dòng log "error fetching item" khi chia sẻ).
 struct ShareSheetView: UIViewControllerRepresentable {
     var url: URL
+    var subject: String? = nil
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        UIActivityViewController(activityItems: [ShareFileItemSource(url: url, subject: subject)],
+                                 applicationActivities: nil)
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+final class ShareFileItemSource: NSObject, UIActivityItemSource {
+    private let url: URL
+    private let subject: String?
+
+    init(url: URL, subject: String?) {
+        self.url = url
+        self.subject = subject
+    }
+
+    func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
+        url
+    }
+
+    func activityViewController(_ activityViewController: UIActivityViewController,
+                                itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
+        url
+    }
+
+    func activityViewController(_ activityViewController: UIActivityViewController,
+                                subjectForActivityType activityType: UIActivity.ActivityType?) -> String {
+        subject ?? url.lastPathComponent
+    }
+
+    func activityViewController(_ activityViewController: UIActivityViewController,
+                                dataTypeIdentifierForActivityType activityType: UIActivity.ActivityType?) -> String {
+        url.pathExtension.lowercased() == "pdf" ? "com.adobe.pdf" : "public.data"
+    }
 }

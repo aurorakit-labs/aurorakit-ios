@@ -196,21 +196,8 @@ struct ScanView: View {
                             .foregroundStyle(AppTheme.palette.textSecondary)
                     } else {
                         ForEach(store.cartLines) { line in
-                            HStack(spacing: AppTheme.space12) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(line.productNameSnapshot)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(AppTheme.palette.textPrimary)
-                                    Text("\(Money.format(line.unitPriceVndSnapshot)) × \(line.quantity)")
-                                        .font(.caption)
-                                        .foregroundStyle(AppTheme.palette.textSecondary)
-                                }
-                                Spacer()
-                                QuantityStepper(quantity: line.quantity) { newQuantity in
-                                    store.setQuantity(lineId: line.id, quantity: newQuantity)
-                                }
-                                MoneyText(vnd: line.lineTotalVnd, font: .money(.headline))
-                                    .frame(minWidth: 84, alignment: .trailing)
+                            CartLineRow(line: line) { newQuantity in
+                                store.setQuantity(lineId: line.id, quantity: newQuantity)
                             }
                         }
                     }
@@ -374,20 +361,8 @@ struct CartView: View {
             } else {
                 List {
                     ForEach(store.cartLines) { line in
-                        HStack(spacing: AppTheme.space12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(line.productNameSnapshot)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(AppTheme.palette.textPrimary)
-                                MoneyText(vnd: line.unitPriceVndSnapshot, font: .money(.caption),
-                                          color: AppTheme.palette.textSecondary)
-                            }
-                            Spacer()
-                            QuantityStepper(quantity: line.quantity) { newQuantity in
-                                store.setQuantity(lineId: line.id, quantity: newQuantity)
-                            }
-                            MoneyText(vnd: line.lineTotalVnd, font: .money(.headline))
-                                .frame(minWidth: 84, alignment: .trailing)
+                        CartLineRow(line: line) { newQuantity in
+                            store.setQuantity(lineId: line.id, quantity: newQuantity)
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
@@ -740,7 +715,7 @@ struct BillView: View {
         .navigationTitle("Phiếu bán hàng")
         .navigationBarBackButtonHidden(onNewOrder != nil)
         .sheet(item: $shareFile) { file in
-            ShareSheetView(url: file.url)
+            ShareSheetView(url: file.url, subject: "Phiếu bán hàng \(receipt.order.displayOrderCode)")
         }
         .sheet(isPresented: $showPrinterSetup) {
             NavigationStack { PrintersView() }
@@ -759,95 +734,179 @@ struct BillView: View {
         }
     }
 
+    /// Dòng thông tin phiếu: nhãn trái, giá trị phải, chữ số tabular để các dòng thẳng cột.
+    private func infoRow(_ label: String, _ value: String, valueWeight: Font.Weight = .medium) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppTheme.space12) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.palette.textSecondary)
+            Spacer(minLength: AppTheme.space12)
+            Text(value)
+                .font(.subheadline.weight(valueWeight).monospacedDigit())
+                .foregroundStyle(AppTheme.palette.textPrimary)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func moneyRow(_ label: String, _ vnd: Int64, emphasized: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppTheme.space12) {
+            Text(label)
+                .font(emphasized ? .headline : .subheadline)
+                .foregroundStyle(emphasized ? AppTheme.palette.textPrimary : AppTheme.palette.textSecondary)
+            Spacer(minLength: AppTheme.space12)
+            MoneyText(vnd: vnd, font: emphasized ? .moneyTotal() : .money(.body))
+        }
+    }
+
     private var receiptCard: some View {
-        VStack(alignment: .leading, spacing: AppTheme.space8) {
-            Text(receipt.shopName).font(.title3.bold()).foregroundStyle(AppTheme.palette.textPrimary)
-            if let address = receipt.shopAddress, !address.isEmpty {
-                Text(address).font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-            }
-            if let phone = receipt.shopPhone, !phone.isEmpty {
-                Text("Điện thoại: \(phone)").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-            }
-            HStack {
-                Text("Mã đơn \(receipt.order.displayOrderCode)").font(.headline)
-                Spacer()
-                if receipt.order.status == .cancelled {
-                    StatusBadge(text: "Đã hủy", systemImage: "xmark.circle.fill", color: AppTheme.palette.error)
-                } else {
-                    StatusBadge(text: "Đã thanh toán", systemImage: "checkmark.circle.fill", color: AppTheme.palette.success)
+        VStack(alignment: .leading, spacing: AppTheme.space12) {
+            // Đầu phiếu: tên shop căn giữa như phiếu giấy.
+            VStack(spacing: 3) {
+                Text(receipt.shopName)
+                    .font(.title3.bold())
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                    .multilineTextAlignment(.center)
+                if let address = receipt.shopAddress, !address.isEmpty {
+                    Text(address).font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                if let phone = receipt.shopPhone, !phone.isEmpty {
+                    Text("Điện thoại: \(phone)").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 }
             }
-            Text(TimeUtil.displayTime(ms: receipt.order.createdAtUtc, timezoneId: receipt.shopTimezone))
-                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-            Text(receipt.counterName ?? "Quầy \(receipt.order.counterCode)")
-                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-            HStack { Text("Khách hàng").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(receipt.order.customerName ?? "Khách lẻ") }
-            if let phone = receipt.order.customerPhone, !phone.isEmpty {
-                HStack { Text("SĐT khách").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(phone) }
-            }
-            if let note = receipt.order.customerNote, !note.isEmpty {
-                Text("Ghi chú: \(note)").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
-            }
-            Divider()
-            ForEach(receipt.lines) { line in
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading) {
-                        Text(line.productNameSnapshot).font(.body.weight(.medium))
-                        if let barcode = line.barcodeSnapshot, !barcode.isEmpty {
-                            Text("Mã: \(barcode)").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                        }
-                        Text("\(Money.format(line.unitPriceVnd)) × \(line.quantity)")
-                            .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                    }
+            .frame(maxWidth: .infinity)
+
+            // Mã đơn trên dòng riêng, không vỡ dòng cạnh huy hiệu trạng thái.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .center, spacing: AppTheme.space8) {
+                    Text("MÃ ĐƠN")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AppTheme.palette.textSecondary)
                     Spacer()
-                    MoneyText(vnd: line.lineTotalVnd)
+                    if receipt.order.status == .cancelled {
+                        StatusBadge(text: "Đã hủy", systemImage: "xmark.circle.fill", color: AppTheme.palette.error)
+                    } else {
+                        StatusBadge(text: "Đã thanh toán", systemImage: "checkmark.circle.fill", color: AppTheme.palette.success)
+                    }
+                }
+                Text(receipt.order.displayOrderCode)
+                    .font(.headline.monospaced())
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                HStack(spacing: AppTheme.space12) {
+                    Label(TimeUtil.displayTime(ms: receipt.order.createdAtUtc, timezoneId: receipt.shopTimezone),
+                          systemImage: "clock")
+                    Label(receipt.counterName ?? "Quầy \(receipt.order.counterCode)", systemImage: "storefront")
+                }
+                .font(.caption)
+                .foregroundStyle(AppTheme.palette.textSecondary)
+            }
+            .padding(AppTheme.space12)
+            .background(AppTheme.palette.selectedBackground.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+
+            VStack(spacing: 6) {
+                infoRow("Khách hàng", receipt.order.customerName ?? "Khách lẻ")
+                if let phone = receipt.order.customerPhone, !phone.isEmpty {
+                    infoRow("SĐT khách", phone)
+                }
+                if let note = receipt.order.customerNote, !note.isEmpty {
+                    infoRow("Ghi chú", note, valueWeight: .regular)
                 }
             }
+
             Divider()
-            HStack { Text("Tạm tính").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); MoneyText(vnd: receipt.order.subtotalVnd) }
-            if receipt.order.discountVnd > 0 {
-                HStack { Text("Giảm giá").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text("-\(Money.format(receipt.order.discountVnd))").font(.money()) }
-            }
-            HStack { Text("Tổng cộng").font(.headline); Spacer(); MoneyText(vnd: receipt.order.totalVnd, font: .moneyTotal()) }
-            switch receipt.order.paymentMethod {
-            case .cash:
-                if let cash = receipt.order.cashReceivedVnd {
-                    HStack { Text("Khách đưa").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); MoneyText(vnd: cash) }
-                }
-                if let change = receipt.order.changeVnd {
-                    HStack { Text("Tiền thừa").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); MoneyText(vnd: change) }
-                }
-            case .transfer, .vietqr:
-                HStack { Text("Thanh toán").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(receipt.order.paymentMethod.displayName) }
-                if let bank = receipt.order.paymentBankName, !bank.isEmpty {
-                    HStack { Text("Ngân hàng nhận").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(bank) }
-                }
-                if let accountName = receipt.order.paymentAccountName, !accountName.isEmpty {
-                    HStack { Text("Chủ tài khoản").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(accountName) }
-                }
-                if let last4 = receipt.order.paymentAccountLast4, !last4.isEmpty {
-                    HStack { Text("Tài khoản nhận").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text("••••\(last4)") }
-                }
-                Text("Nội dung chuyển khoản: \(receipt.order.paymentReference ?? receipt.order.displayOrderCode)")
-                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                if let payload = receipt.order.vietQrPayload, let qr = LabelRenderer.qrImage(code: payload, size: 220) {
-                    Image(uiImage: qr)
-                        .resizable()
-                        .interpolation(.none)
-                        .scaledToFit()
-                        .frame(maxWidth: 220, maxHeight: 220)
-                        .frame(maxWidth: .infinity)
-                    Text("VietQR của đơn này").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
+
+            VStack(spacing: AppTheme.space12) {
+                ForEach(receipt.lines) { line in
+                    HStack(alignment: .top, spacing: AppTheme.space12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(line.productNameSnapshot).font(.body.weight(.semibold))
+                                .foregroundStyle(AppTheme.palette.textPrimary)
+                            if let barcode = line.barcodeSnapshot, !barcode.isEmpty {
+                                Text("Mã: \(barcode)").font(.caption.monospaced()).foregroundStyle(AppTheme.palette.textSecondary)
+                            }
+                            Text("\(Money.format(line.unitPriceVnd)) × \(line.quantity)")
+                                .font(.caption.monospacedDigit()).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        MoneyText(vnd: line.lineTotalVnd)
+                            .frame(width: 110, alignment: .trailing)
+                    }
                 }
             }
+
+            Divider()
+
+            VStack(spacing: 6) {
+                moneyRow("Tạm tính", receipt.order.subtotalVnd)
+                if receipt.order.discountVnd > 0 {
+                    HStack(alignment: .firstTextBaseline, spacing: AppTheme.space12) {
+                        Text("Giảm giá").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                        Spacer(minLength: AppTheme.space12)
+                        Text("-\(Money.format(receipt.order.discountVnd))").font(.money(.body))
+                            .foregroundStyle(AppTheme.palette.success)
+                    }
+                }
+                moneyRow("Tổng cộng", receipt.order.totalVnd, emphasized: true)
+            }
+
+            // Khối thanh toán tách riêng cho dễ đối soát.
+            VStack(spacing: 6) {
+                switch receipt.order.paymentMethod {
+                case .cash:
+                    infoRow("Thanh toán", "Tiền mặt")
+                    if let cash = receipt.order.cashReceivedVnd {
+                        moneyRow("Khách đưa", cash)
+                    }
+                    if let change = receipt.order.changeVnd {
+                        moneyRow("Tiền thừa", change)
+                    }
+                case .transfer, .vietqr:
+                    infoRow("Thanh toán", receipt.order.paymentMethod.displayName)
+                    if let bank = receipt.order.paymentBankName, !bank.isEmpty {
+                        infoRow("Ngân hàng nhận", bank)
+                    }
+                    if let accountName = receipt.order.paymentAccountName, !accountName.isEmpty {
+                        infoRow("Chủ tài khoản", accountName)
+                    }
+                    if let last4 = receipt.order.paymentAccountLast4, !last4.isEmpty {
+                        infoRow("Tài khoản nhận", "••••\(last4)")
+                    }
+                    infoRow("Nội dung CK", receipt.order.paymentReference ?? receipt.order.displayOrderCode)
+                    if let payload = receipt.order.vietQrPayload, let qr = LabelRenderer.qrImage(code: payload, size: 220) {
+                        Image(uiImage: qr)
+                            .resizable()
+                            .interpolation(.none)
+                            .scaledToFit()
+                            .frame(maxWidth: 200, maxHeight: 200)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, AppTheme.space4)
+                        Text("VietQR của đơn này").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                }
+            }
+            .padding(AppTheme.space12)
+            .background(AppTheme.palette.selectedBackground.opacity(0.45))
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+
             if let cancellation = receipt.cancellation {
-                Divider()
-                Text("Đã hủy: \(cancellation.reason)").font(.subheadline).foregroundStyle(AppTheme.palette.error)
+                HStack(alignment: .top, spacing: AppTheme.space8) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(AppTheme.palette.error)
+                    Text("Đơn đã hủy: \(cancellation.reason)")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.error)
+                }
+                .padding(AppTheme.space12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppTheme.palette.error.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
             }
-            Divider()
+
             Text("Phiếu bán hàng — không phải hóa đơn điện tử thuế.")
                 .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
         .cardStyle()
     }

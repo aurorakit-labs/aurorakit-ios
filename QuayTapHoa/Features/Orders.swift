@@ -80,35 +80,22 @@ struct OrderDetailView: View {
     var orderId: String
     @State private var receipt: Receipt?
     @State private var showCancel = false
-    @State private var cancelReason = ""
     @State private var errorText: String?
-    @State private var showBill = false
 
     var body: some View {
         Group {
             if let receipt {
                 VStack(spacing: 0) {
                     BillView(receipt: receipt)
-                        if receipt.order.status == .paid {
-                            if store.isStaff {
-                                Text("Nhân viên không hủy được đơn đã lưu. Hãy nhờ chủ quầy hủy nếu cần.")
-                                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                            } else {
-                                Button(role: .destructive) {
-                                    showCancel = true
-                                } label: {
-                                    Label("Hủy đơn này", systemImage: "xmark.circle.fill")
-                                        .frame(maxWidth: .infinity, minHeight: AppTheme.minTouch)
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                        if let errorText {
-                            ErrorBanner(message: errorText)
-                                .padding(.horizontal, AppTheme.space16)
-                        }
+                    if receipt.order.status == .paid {
+                        cancelSection(receipt)
                     }
-                    .padding(.bottom, AppTheme.space16)
+                    if let errorText {
+                        ErrorBanner(message: errorText)
+                            .padding(.horizontal, AppTheme.space16)
+                            .padding(.bottom, AppTheme.space12)
+                    }
+                }
             } else {
                 ProgressView("Đang tải đơn…")
             }
@@ -118,31 +105,138 @@ struct OrderDetailView: View {
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Chi tiết đơn")
         .onAppear { load() }
-        .alert("Hủy đơn kèm lý do", isPresented: $showCancel) {
-            TextField("Lý do hủy", text: $cancelReason)
-            Button("Hủy bỏ", role: .cancel) {}
-            Button("Xác nhận hủy", role: .destructive) {
-                cancel()
+        .sheet(isPresented: $showCancel) {
+            if let receipt {
+                CancelOrderSheet(receipt: receipt) { reason in
+                    cancel(reason: reason)
+                }
             }
-        } message: {
-            Text("Đơn hủy vẫn giữ trong lịch sử nhưng không tính vào doanh thu.")
         }
+    }
+
+    /// Hủy đơn là thao tác nhạy cảm: để kín đáo ở cuối màn, không chiếm chỗ như nút chính.
+    /// Chỉ chủ quầy hủy được và bắt buộc ghi lý do + xác nhận đã hoàn tiền cho khách.
+    @ViewBuilder
+    private func cancelSection(_ receipt: Receipt) -> some View {
+        VStack(spacing: AppTheme.space8) {
+            Divider()
+            if store.isStaff {
+                Text("Nhân viên không hủy được đơn đã lưu. Hãy nhờ chủ quầy hủy nếu cần.")
+                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Button(role: .destructive) {
+                    showCancel = true
+                } label: {
+                    Label("Hủy đơn này", systemImage: "xmark.circle")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: AppTheme.minTouch)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Đơn đã thanh toán chỉ nên hủy khi đã hoàn tiền cho khách. Đơn hủy vẫn giữ trong lịch sử nhưng không tính vào doanh thu.")
+                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, AppTheme.space16)
+        .padding(.bottom, AppTheme.space16)
     }
 
     private func load() {
         receipt = try? store.receipt(for: orderId)
     }
 
-    private func cancel() {
+    private func cancel(reason: String) {
         do {
-            try store.cancelOrder(orderId: orderId, reason: cancelReason)
-            cancelReason = ""
+            try store.cancelOrder(orderId: orderId, reason: reason)
+            errorText = nil
             load()
         } catch let error as DomainError {
             errorText = error.userMessage
         } catch {
             errorText = "Không hủy được đơn. Hãy thử lại."
         }
+    }
+}
+
+/// Hộp hủy đơn: chọn lý do, ghi chú thêm và xác nhận đã hoàn tiền trước khi hủy được.
+struct CancelOrderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var receipt: Receipt
+    var onConfirm: (String) -> Void
+    @State private var selectedReason = "Khách đổi ý"
+    @State private var note = ""
+    @State private var refunded = false
+
+    private let reasons = ["Khách đổi ý", "Nhập sai hàng", "Sai giá", "Khách trả hàng", "Lý do khác"]
+
+    private var fullReason: String {
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedNote.isEmpty ? selectedReason : "\(selectedReason) — \(trimmedNote)"
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        Text("Mã đơn").foregroundStyle(AppTheme.palette.textSecondary)
+                        Spacer()
+                        Text(receipt.order.displayOrderCode).font(.body.monospaced().weight(.semibold))
+                    }
+                    HStack {
+                        Text("Số tiền cần hoàn").foregroundStyle(AppTheme.palette.textSecondary)
+                        Spacer()
+                        MoneyText(vnd: receipt.order.totalVnd, font: .money(.headline))
+                    }
+                    HStack {
+                        Text("Hình thức đã nhận").foregroundStyle(AppTheme.palette.textSecondary)
+                        Spacer()
+                        Text(receipt.order.paymentMethod.displayName)
+                    }
+                } header: {
+                    Text("Đơn sắp hủy")
+                } footer: {
+                    Text("Đơn hủy vẫn giữ trong lịch sử để đối soát nhưng không tính vào doanh thu.")
+                }
+                Section("Lý do hủy") {
+                    Picker("Lý do", selection: $selectedReason) {
+                        ForEach(reasons, id: \.self) { reason in
+                            Text(reason).tag(reason)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    TextField("Ghi chú thêm (không bắt buộc)", text: $note, axis: .vertical)
+                        .lineLimit(1...3)
+                }
+                Section {
+                    Toggle("Đã hoàn \(Money.format(receipt.order.totalVnd)) cho khách", isOn: $refunded)
+                        .frame(minHeight: AppTheme.minTouch)
+                } footer: {
+                    Text("Chỉ xác nhận hủy sau khi đã trả tiền cho khách bằng tiền mặt hoặc chuyển khoản lại.")
+                }
+                Section {
+                    Button(role: .destructive) {
+                        onConfirm(fullReason)
+                        dismiss()
+                    } label: {
+                        Label("Xác nhận hủy đơn", systemImage: "xmark.circle.fill")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: AppTheme.minTouch)
+                    }
+                    .disabled(!refunded)
+                }
+            }
+            .navigationTitle("Hủy đơn hàng")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

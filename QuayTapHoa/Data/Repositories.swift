@@ -567,8 +567,40 @@ public struct StoreRepository {
         let count = try Int64.fetchOne(db, sql: """
             SELECT COUNT(*) FROM orders WHERE shopId = ? AND businessDate = ? AND status = 'paid'
             """, arguments: [shop.id, today]) ?? 0
+
+        // Chuỗi 7 ngày (cũ → mới) cho biểu đồ widget, theo múi giờ của shop.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: shop.timezone) ?? TimeZone(identifier: "Asia/Ho_Chi_Minh")!
+        var dailyRevenues: [Int64] = []
+        var dailyOrderCounts: [Int64] = []
+        for offset in stride(from: 6, through: 0, by: -1) {
+            let date = calendar.date(byAdding: .day, value: -offset, to: Date()) ?? Date()
+            let day = TimeUtil.businessDate(for: date, timezoneId: shop.timezone)
+            dailyRevenues.append(try Int64.fetchOne(db, sql: """
+                SELECT COALESCE(SUM(totalVnd), 0) FROM orders WHERE shopId = ? AND businessDate = ? AND status = 'paid'
+                """, arguments: [shop.id, day]) ?? 0)
+            dailyOrderCounts.append(try Int64.fetchOne(db, sql: """
+                SELECT COUNT(*) FROM orders WHERE shopId = ? AND businessDate = ? AND status = 'paid'
+                """, arguments: [shop.id, day]) ?? 0)
+        }
+
+        // Sản phẩm bán chạy nhất hôm nay theo số lượng.
+        var topProductName: String?
+        var topProductQuantity: Int64 = 0
+        if let row = try Row.fetchOne(db, sql: """
+            SELECT l.productNameSnapshot AS name, SUM(l.quantity) AS qty
+            FROM order_line l JOIN orders o ON o.id = l.orderId
+            WHERE o.shopId = ? AND o.businessDate = ? AND o.status = 'paid'
+            GROUP BY l.productNameSnapshot ORDER BY qty DESC LIMIT 1
+            """, arguments: [shop.id, today]) {
+            topProductName = row["name"]
+            topProductQuantity = row["qty"]
+        }
+
         let snapshot = WidgetSnapshot(shopId: shop.id, shopName: shop.name, businessDate: today,
-                                      revenueVnd: revenue, orderCount: count)
+                                      revenueVnd: revenue, orderCount: count,
+                                      dailyRevenues: dailyRevenues, dailyOrderCounts: dailyOrderCounts,
+                                      topProductName: topProductName, topProductQuantity: topProductQuantity)
         try WidgetSnapshotRecord(snapshot).save(db)
     }
 
