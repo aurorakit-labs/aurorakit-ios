@@ -52,12 +52,64 @@ struct OnboardingView: View {
 /// S02 Tạo cửa hàng. Dữ liệu mẫu (fixture Minh Anh) chỉ seed khi người dùng chọn.
 struct CreateShopView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var useDemoData = false
     @State private var errorText: String?
+    @State private var showPro = false
+    @State private var showProLimitAlert = false
+    @State private var showDatabaseAlert = false
+
+    /// Bản miễn phí dùng 1 cửa hàng; thêm cửa hàng thứ hai cần Pro (domain-v1).
+    private var proLimitReached: Bool { !store.shops.isEmpty && !store.isPro }
+    private var existingShopName: String { store.currentShop?.name ?? store.shops.first?.name ?? "cửa hàng hiện tại" }
+
+    private func doCreate() {
+        do {
+            try store.createShop(name: name, useDemoData: useDemoData)
+        } catch let error as DomainError {
+            if error == .proRequired {
+                showProLimitAlert = true
+            } else {
+                errorText = error.userMessage
+            }
+        } catch {
+            #if DEBUG
+            errorText = "Không tạo được cửa hàng: \(error.localizedDescription)"
+            #else
+            errorText = "Không tạo được cửa hàng. Hãy thử lại."
+            #endif
+        }
+    }
 
     var body: some View {
         Form {
+            if proLimitReached {
+                Section {
+                    Label("Bạn đang dùng bản miễn phí với 1 cửa hàng. Thêm cửa hàng nữa cần gói Pro Lifetime.",
+                          systemImage: "lock.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.palette.textPrimary)
+                    SecondaryButton(title: "Xem gói Pro", systemImage: "crown.fill") {
+                        showPro = true
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    SecondaryButton(title: "Vào \(existingShopName)", systemImage: "arrow.right.circle.fill") {
+                        dismiss()
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+            if store.databaseFallbackToMemory {
+                Section {
+                    Label("App không mở được dữ liệu đã lưu trên máy nên đang chạy tạm: cửa hàng tạo lúc này sẽ không được lưu khi thoát app. Hãy chụp màn hình này gửi hỗ trợ và đừng xóa app.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.palette.error)
+                }
+            }
             Section("Tên cửa hàng") {
                 TextField("Ví dụ: Tạp hóa Minh Anh", text: $name)
                     .frame(minHeight: AppTheme.minTouch)
@@ -75,12 +127,12 @@ struct CreateShopView: View {
             Section {
                 PrimaryButton(title: "Tạo cửa hàng", systemImage: "checkmark.circle.fill",
                               isEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
-                    do {
-                        try store.createShop(name: name, useDemoData: useDemoData)
-                    } catch let error as DomainError {
-                        errorText = error.userMessage
-                    } catch {
-                        errorText = "Không tạo được cửa hàng. Hãy thử lại."
+                    if proLimitReached {
+                        showProLimitAlert = true
+                    } else if store.databaseFallbackToMemory {
+                        showDatabaseAlert = true
+                    } else {
+                        doCreate()
                     }
                 }
                 .listRowInsets(EdgeInsets())
@@ -90,5 +142,29 @@ struct CreateShopView: View {
         .dismissKeyboardOnTap()
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Tạo cửa hàng")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Đóng") { dismiss() }
+            }
+        }
+        .onAppear {
+            if proLimitReached { showProLimitAlert = true }
+        }
+        .alert("Cần gói Pro để thêm cửa hàng", isPresented: $showProLimitAlert) {
+            Button("Xem gói Pro") { showPro = true }
+            Button("Vào \(existingShopName)") { dismiss() }
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text("Bản miễn phí dùng 1 cửa hàng và bạn đang có \"\(existingShopName)\". Nâng cấp Pro Lifetime để thêm cửa hàng, hoặc vào cửa hàng hiện tại để bán tiếp.")
+        }
+        .alert("Dữ liệu sẽ không được lưu", isPresented: $showDatabaseAlert) {
+            Button("Vẫn tạo để dùng thử") { doCreate() }
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text("App không mở được dữ liệu đã lưu trên máy nên đang chạy tạm. Cửa hàng tạo lúc này sẽ mất khi thoát app. Hãy chụp màn hình này gửi hỗ trợ và đừng xóa app.")
+        }
+        .sheet(isPresented: $showPro) {
+            NavigationStack { ProView() }
+        }
     }
 }
