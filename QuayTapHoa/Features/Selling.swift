@@ -523,7 +523,7 @@ struct CheckoutView: View {
                     }
                 }
             } else {
-                Section("Chuyển khoản") {
+                Section {
                     HStack {
                         Text("Số tiền cần nhận").foregroundStyle(AppTheme.palette.textSecondary)
                         Spacer()
@@ -532,6 +532,8 @@ struct CheckoutView: View {
                     Text("Kiểm tra tài khoản ngân hàng của bạn. Khi đã nhận đủ tiền, bấm nút \"Đã nhận tiền\" bên dưới để lưu đơn và xem phiếu ngay.")
                         .font(.subheadline)
                         .foregroundStyle(AppTheme.palette.textSecondary)
+                } header: {
+                    Text("Chuyển khoản")
                 } footer: {
                     Text("App không xác minh giao dịch ngân hàng. Chỉ bấm \"Đã nhận tiền\" khi bạn đã kiểm tra và nhận đủ tiền.")
                 }
