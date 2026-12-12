@@ -207,6 +207,8 @@ struct PrinterConfigView: View {
                 .listRowBackground(Color.clear)
             }
         }
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Cấu hình máy in")
     }
 

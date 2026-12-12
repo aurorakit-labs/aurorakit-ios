@@ -120,6 +120,12 @@ struct ProductRow: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(AppTheme.palette.textPrimary)
                     .lineLimit(2)
+                if let productDescription = item.product.productDescription, !productDescription.isEmpty {
+                    Text(productDescription)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.palette.textSecondary)
+                        .lineLimit(2)
+                }
                 if let barcode = item.barcode {
                     Text(barcode)
                         .font(.caption.monospaced())
@@ -259,7 +265,10 @@ struct MoneyField: View {
                     .stroke(errorText == nil ? AppTheme.palette.border : AppTheme.palette.error))
                 .focused($focused)
                 .onChange(of: text) { _, newValue in
-                    vnd = Money.parse(newValue) ?? 0
+                    // Định dạng tiền ngay khi gõ (57.500), không đợi mất focus.
+                    let formatted = Money.groupedInput(newValue)
+                    vnd = Money.parse(formatted) ?? 0
+                    if formatted != newValue { text = formatted }
                 }
                 .onChange(of: focused) { _, isFocused in
                     if !isFocused { text = vnd == 0 ? "" : Money.format(vnd).replacingOccurrences(of: " đ", with: "") }
@@ -274,6 +283,17 @@ struct MoneyField: View {
 }
 
 extension View {
+    /// Ẩn bàn phím ngay (kể cả khi trường đang focus nằm trong view con như MoneyField).
+    func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    /// Chạm vào vùng trống ngoài ô nhập để ẩn bàn phím.
+    /// Dùng simultaneousGesture để không chặn chạm vào nút/trường nhập.
+    func dismissKeyboardOnTap() -> some View {
+        simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
+    }
+
     func cardStyle() -> some View {
         self
             .padding(AppTheme.space16)

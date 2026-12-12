@@ -112,6 +112,8 @@ struct OrderDetailView: View {
             }
         }
         .background(AppTheme.palette.appBackground)
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Chi tiết đơn")
         .onAppear { load() }
         .alert("Hủy đơn kèm lý do", isPresented: $showCancel) {

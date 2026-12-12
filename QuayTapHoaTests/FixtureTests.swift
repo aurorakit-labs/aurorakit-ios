@@ -402,6 +402,38 @@ final class FixtureTests: XCTestCase {
         XCTAssertNil(Money.parse("abc"))
     }
 
+    func testMoneyGroupedInputWhileTyping() {
+        // Định dạng ngay khi gõ: nhóm hàng nghìn, bỏ ký tự lạ và số 0 đầu.
+        XCTAssertEqual(Money.groupedInput(""), "")
+        XCTAssertEqual(Money.groupedInput("5"), "5")
+        XCTAssertEqual(Money.groupedInput("57500"), "57.500")
+        XCTAssertEqual(Money.groupedInput("57.500"), "57.500")
+        XCTAssertEqual(Money.groupedInput("1000000"), "1.000.000")
+        XCTAssertEqual(Money.groupedInput("0004500"), "4.500")
+        XCTAssertEqual(Money.groupedInput("0"), "0")
+        XCTAssertEqual(Money.groupedInput("abc"), "")
+    }
+
+    func testProductDescriptionRoundTripAndLegacyDecode() throws {
+        let (repo, shop, _) = try makeRepo()
+        let created = try repo.createProduct(shopId: shop.id, name: "Bánh quy", priceVnd: 12000,
+                                             barcode: "000010", productDescription: "  Gói 200g, vị sữa  ")
+        XCTAssertEqual(created.product.productDescription, "Gói 200g, vị sữa")
+        let found = try repo.lookupBarcode(shopId: shop.id, code: "000010")
+        XCTAssertEqual(found?.product.productDescription, "Gói 200g, vị sữa")
+
+        try repo.updateProduct(id: created.product.id, name: "Bánh quy", priceVnd: 13000,
+                               barcode: "000010", isHidden: false, productDescription: "")
+        XCTAssertNil(try repo.lookupBarcode(shopId: shop.id, code: "000010")?.product.productDescription)
+
+        // Backup/LAN bản cũ không có trường mô tả vẫn giải mã được (nil).
+        let legacyJSON = """
+        {"id":"p1","shopId":"s1","name":"Cũ","priceVnd":1000,"isHidden":false,"createdAtUtc":1,"updatedAtUtc":1,"revision":0}
+        """
+        let legacy = try JSONDecoder().decode(Product.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.productDescription)
+    }
+
     func testOverflowRejected() {
         let line = CartLine(cartId: "c", productId: "p", productNameSnapshot: "X",
                             unitPriceVndSnapshot: Int64.max, quantity: 2)

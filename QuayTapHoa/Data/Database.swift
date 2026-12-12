@@ -162,6 +162,11 @@ public struct AppDatabase {
                 t.column("updatedAtUtc", .integer).notNull()
             }
         }
+        migrator.registerMigration("v2") { db in
+            try db.alter(table: "product") { t in
+                t.add(column: "productDescription", .text)
+            }
+        }
         return migrator
     }
 }
@@ -192,16 +197,19 @@ struct ProductRecord: Codable, FetchableRecord, PersistableRecord {
     var shopId: String
     var name: String
     var priceVnd: Int64
+    var productDescription: String?
     var isHidden: Bool
     var createdAtUtc: Int64
     var updatedAtUtc: Int64
     var revision: Int64
     init(_ p: Product) {
         id = p.id; shopId = p.shopId; name = p.name; priceVnd = p.priceVnd; isHidden = p.isHidden
+        productDescription = p.productDescription
         createdAtUtc = p.createdAtUtc; updatedAtUtc = p.updatedAtUtc; revision = p.revision
     }
     var domain: Product {
-        Product(id: id, shopId: shopId, name: name, priceVnd: priceVnd, isHidden: isHidden,
+        Product(id: id, shopId: shopId, name: name, priceVnd: priceVnd,
+                productDescription: productDescription, isHidden: isHidden,
                 createdAtUtc: createdAtUtc, updatedAtUtc: updatedAtUtc, revision: revision)
     }
 }

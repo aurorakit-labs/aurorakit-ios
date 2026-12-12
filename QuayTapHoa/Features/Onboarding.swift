@@ -87,6 +87,8 @@ struct CreateShopView: View {
                 .listRowBackground(Color.clear)
             }
         }
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Tạo cửa hàng")
     }
 }

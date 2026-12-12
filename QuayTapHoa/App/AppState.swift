@@ -135,13 +135,16 @@ final class AppStore {
         products = (try? repo.products(shopId: shop.id, includeHidden: includeHidden, search: search)) ?? []
     }
 
-    func saveProduct(existingId: String?, name: String, priceVnd: Int64, barcode: String?, isHidden: Bool) throws {
+    func saveProduct(existingId: String?, name: String, priceVnd: Int64, barcode: String?, isHidden: Bool,
+                     productDescription: String? = nil) throws {
         guard let shop = currentShop else { throw DomainError.shopNotFound }
         guard !isStaff else { throw DomainError.permissionDenied }
         if let existingId {
-            try repo.updateProduct(id: existingId, name: name, priceVnd: priceVnd, barcode: barcode, isHidden: isHidden)
+            try repo.updateProduct(id: existingId, name: name, priceVnd: priceVnd, barcode: barcode, isHidden: isHidden,
+                                   productDescription: productDescription)
         } else {
-            _ = try repo.createProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: barcode)
+            _ = try repo.createProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: barcode,
+                                       productDescription: productDescription)
         }
         reloadProducts(includeHidden: true)
     }
@@ -199,10 +202,11 @@ final class AppStore {
         return .unknownCode(code)
     }
 
-    func quickAddUnknownProduct(name: String, priceVnd: Int64) throws {
+    func quickAddUnknownProduct(name: String, priceVnd: Int64, productDescription: String? = nil) throws {
         guard let shop = currentShop, let code = unknownCode else { return }
         guard !isStaff else { throw DomainError.permissionDenied }
-        let created = try repo.createProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: code)
+        let created = try repo.createProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: code,
+                                             productDescription: productDescription)
         unknownCode = nil
         reloadProducts()
         addProductToCart(created)

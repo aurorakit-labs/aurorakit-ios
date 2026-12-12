@@ -11,7 +11,8 @@ struct SellingFlowView: View {
     enum Step: Hashable {
         case cart
         case checkout
-        case bill
+        /// Mang theo orderId để màn phiếu tự nạp đúng đơn, không phụ thuộc state tạm.
+        case bill(orderId: String)
     }
 
     var body: some View {
@@ -26,11 +27,11 @@ struct SellingFlowView: View {
                     case .checkout:
                         CheckoutView(discountVnd: $discountVnd) { completed in
                             receipt = completed
-                            path.append(.bill)
+                            path.append(.bill(orderId: completed.order.id))
                         }
-                    case .bill:
-                        if let receipt {
-                            BillView(receipt: receipt) {
+                    case .bill(let orderId):
+                        if let resolved = receipt?.order.id == orderId ? receipt : (try? store.receipt(for: orderId)) {
+                            BillView(receipt: resolved) {
                                 discountVnd = 0
                                 path.removeAll()
                             }
@@ -94,6 +95,7 @@ struct ScanView: View {
             }
         }
         .background(AppTheme.palette.appBackground)
+        .dismissKeyboardOnTap()
         .navigationTitle("Quét mã")
         .sheet(isPresented: $showQuickAdd) {
             QuickAddProductView(code: store.unknownCode ?? "") {
@@ -182,17 +184,56 @@ struct ScanView: View {
         .padding(.horizontal, AppTheme.space12)
     }
 
+    /// Mặc định chỉ hiện hàng đã quét vào giỏ. Chỉ khi đang gõ tìm kiếm mới hiện
+    /// sản phẩm khớp để chạm thêm (không đổ toàn bộ danh mục ra màn quét).
     private var searchResults: some View {
         List {
-            ForEach(store.products) { item in
-                ProductRow(item: item, quantityInCart: store.quantityInCart(productId: item.product.id)) {
-                    store.addProductToCart(item)
-                    feedback = "Đã thêm \(item.product.name)."
+            if searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                Section("Đã quét vào giỏ") {
+                    if store.cartLines.isEmpty {
+                        Text("Chưa quét sản phẩm nào. Quét mã để thêm hàng vào giỏ.")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.palette.textSecondary)
+                    } else {
+                        ForEach(store.cartLines) { line in
+                            HStack(spacing: AppTheme.space12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(line.productNameSnapshot)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(AppTheme.palette.textPrimary)
+                                    Text("\(Money.format(line.unitPriceVndSnapshot)) × \(line.quantity)")
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.palette.textSecondary)
+                                }
+                                Spacer()
+                                QuantityStepper(quantity: line.quantity) { newQuantity in
+                                    store.setQuantity(lineId: line.id, quantity: newQuantity)
+                                }
+                                MoneyText(vnd: line.lineTotalVnd, font: .money(.headline))
+                                    .frame(minWidth: 84, alignment: .trailing)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Section("Kết quả tìm kiếm") {
+                    if store.products.isEmpty {
+                        Text("Không tìm thấy sản phẩm khớp.")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                    ForEach(store.products) { item in
+                        ProductRow(item: item, quantityInCart: store.quantityInCart(productId: item.product.id)) {
+                            store.addProductToCart(item)
+                            feedback = "Đã thêm \(item.product.name)."
+                        }
+                    }
                 }
             }
         }
         .listStyle(.plain)
         .frame(minHeight: 160)
+        .scrollDismissesKeyboard(.immediately)
     }
 
     private var cartSidePanel: some View {
@@ -245,8 +286,12 @@ struct QuickAddProductView: View {
     var code: String
     var onAdded: () -> Void
     @State private var name = ""
+    @State private var productDescription = ""
     @State private var priceVnd: Int64 = 0
     @State private var errorText: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable { case name, description }
 
     var body: some View {
         NavigationStack {
@@ -256,7 +301,15 @@ struct QuickAddProductView: View {
                         .font(.subheadline)
                     TextField("Tên sản phẩm", text: $name)
                         .frame(minHeight: AppTheme.minTouch)
+                        .focused($focusedField, equals: .name)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .description }
                         .accessibilityLabel("Tên sản phẩm")
+                    TextField("Mô tả (không bắt buộc)", text: $productDescription, axis: .vertical)
+                        .lineLimit(1...3)
+                        .frame(minHeight: AppTheme.minTouch)
+                        .focused($focusedField, equals: .description)
+                        .accessibilityLabel("Mô tả sản phẩm")
                     MoneyField(title: "Giá bán", vnd: $priceVnd)
                     if let errorText {
                         Text(errorText).font(.caption).foregroundStyle(AppTheme.palette.error)
@@ -265,7 +318,10 @@ struct QuickAddProductView: View {
                 Section {
                     PrimaryButton(title: "Thêm và đưa vào giỏ", systemImage: "cart.badge.plus") {
                         do {
-                            try store.quickAddUnknownProduct(name: name, priceVnd: priceVnd)
+                            try store.quickAddUnknownProduct(name: name, priceVnd: priceVnd,
+                                                             productDescription: productDescription)
+                            focusedField = nil
+                            dismissKeyboard()
                             onAdded()
                             dismiss()
                         } catch let error as DomainError {
@@ -278,12 +334,19 @@ struct QuickAddProductView: View {
                     .listRowBackground(Color.clear)
                 }
             }
+            .dismissKeyboardOnTap()
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Thêm sản phẩm mới")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Hủy") { dismiss() }
+                    Button("Hủy") { focusedField = nil; dismissKeyboard(); dismiss() }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Xong") { focusedField = nil; dismissKeyboard() }
                 }
             }
+            .onAppear { focusedField = .name }
         }
     }
 }
@@ -372,6 +435,8 @@ struct CartView: View {
             }
         }
         .background(AppTheme.palette.appBackground)
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Giỏ hàng")
     }
 }
@@ -397,7 +462,8 @@ struct CheckoutView: View {
     private var canSave: Bool {
         switch method {
         case .cash: return cashReceivedVnd >= totalVnd && !store.cartLines.isEmpty
-        case .transfer: return sellerConfirmed && !store.cartLines.isEmpty
+        // Chuyển khoản: chính nút "Đã nhận tiền" là xác nhận của người bán (một chạm).
+        case .transfer: return !store.cartLines.isEmpty
         }
     }
 
@@ -458,10 +524,18 @@ struct CheckoutView: View {
                 }
             } else {
                 Section {
-                    Toggle("Tôi đã nhận đủ \(Money.format(totalVnd)) chuyển khoản", isOn: $sellerConfirmed)
-                        .frame(minHeight: AppTheme.minTouch)
+                    HStack {
+                        Text("Số tiền cần nhận").foregroundStyle(AppTheme.palette.textSecondary)
+                        Spacer()
+                        MoneyText(vnd: totalVnd, font: .money(.title3))
+                    }
+                    Text("Kiểm tra tài khoản ngân hàng của bạn. Khi đã nhận đủ tiền, bấm nút \"Đã nhận tiền\" bên dưới để lưu đơn và xem phiếu ngay.")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.palette.textSecondary)
+                } header: {
+                    Text("Chuyển khoản")
                 } footer: {
-                    Text("App không xác minh giao dịch ngân hàng. Chỉ lưu đơn khi bạn đã kiểm tra và nhận đủ tiền.")
+                    Text("App không xác minh giao dịch ngân hàng. Chỉ bấm \"Đã nhận tiền\" khi bạn đã kiểm tra và nhận đủ tiền.")
                 }
             }
 
@@ -472,7 +546,8 @@ struct CheckoutView: View {
             }
 
             Section {
-                PrimaryButton(title: "Lưu đơn và xem phiếu", systemImage: "checkmark.circle.fill",
+                PrimaryButton(title: method == .transfer ? "Đã nhận tiền — lưu đơn và xem phiếu" : "Lưu đơn và xem phiếu",
+                              systemImage: "checkmark.circle.fill",
                               isLoading: isSaving, isEnabled: canSave) {
                     save()
                 }
@@ -480,6 +555,8 @@ struct CheckoutView: View {
                 .listRowBackground(Color.clear)
             }
         }
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Thanh toán")
     }
 
@@ -497,9 +574,10 @@ struct CheckoutView: View {
         isSaving = true
         errorText = nil
         do {
+            // Bấm nút ở phương thức chuyển khoản chính là xác nhận đã nhận đủ tiền.
             let receipt = try store.checkout(discountVnd: discountVnd, method: method,
                                              cashReceivedVnd: method == .cash ? cashReceivedVnd : nil,
-                                             sellerConfirmed: sellerConfirmed)
+                                             sellerConfirmed: method == .transfer ? true : sellerConfirmed)
             isSaving = false
             onCompleted(receipt)
         } catch let error as DomainError {
@@ -520,6 +598,7 @@ struct BillView: View {
     var onNewOrder: (() -> Void)? = nil
     @State private var printJob: PrintJob?
     @State private var isPrinting = false
+    @State private var isPreparingShare = false
     @State private var shareFile: ShareableFile?
     @State private var showPrinterSetup = false
 
@@ -541,9 +620,10 @@ struct BillView: View {
                                 .background(AppTheme.palette.selectedBackground)
                                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
                         }
-                        SecondaryButton(title: "Chia sẻ PDF", systemImage: "doc.richtext") {
+                        SecondaryButton(title: isPreparingShare ? "Đang tạo PDF…" : "Chia sẻ PDF", systemImage: "doc.richtext") {
                             sharePDF()
                         }
+                        .disabled(isPreparingShare)
                     }
                     if let onNewOrder {
                         SecondaryButton(title: "Đơn mới", systemImage: "plus.circle.fill", action: onNewOrder)
@@ -662,14 +742,23 @@ struct BillView: View {
     }
 
     private func sharePDF() {
-        let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80)
-        let pageRect = CGRect(x: 0, y: 0, width: 420, height: max(300, image.size.height * 420 / max(1, image.size.width)))
-        let data = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
-            ctx.beginPage()
-            image.draw(in: pageRect)
-        }
-        if let url = ShareFileWriter.write(data, fileName: "phieu-\(receipt.order.receiptNumber).pdf") {
-            shareFile = ShareableFile(url: url)
+        // Render bitmap + PDF ngoài luồng chính để không khựng giao diện (hang 0,4–0,5s).
+        let receipt = self.receipt
+        isPreparingShare = true
+        Task {
+            let url = await Task.detached(priority: .userInitiated) { () -> URL? in
+                let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80)
+                let pageRect = CGRect(x: 0, y: 0, width: 420, height: max(300, image.size.height * 420 / max(1, image.size.width)))
+                let data = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
+                    ctx.beginPage()
+                    image.draw(in: pageRect)
+                }
+                return ShareFileWriter.write(data, fileName: "phieu-\(receipt.order.receiptNumber).pdf")
+            }.value
+            isPreparingShare = false
+            if let url {
+                shareFile = ShareableFile(url: url)
+            }
         }
     }
 }

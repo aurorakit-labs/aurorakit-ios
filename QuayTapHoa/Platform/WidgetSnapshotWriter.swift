@@ -7,8 +7,17 @@ enum WidgetSnapshotWriter {
     static let appGroupId = "group.com.quaytaphoa.app"
     static let snapshotKey = "widgetSnapshot"
 
+    /// Chỉ chạm vào App Group khi entitlement thực sự có hiệu lực trong bản build này.
+    /// Tránh log CFPrefsPlistSource lặp lại khi ký bằng team chưa cấp App Group.
+    private static var sharedDefaults: UserDefaults? {
+        guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) != nil else {
+            return nil
+        }
+        return UserDefaults(suiteName: appGroupId)
+    }
+
     static func write(_ snapshot: WidgetSnapshot) {
-        if let defaults = UserDefaults(suiteName: appGroupId),
+        if let defaults = sharedDefaults,
            let data = try? JSONEncoder().encode(snapshot) {
             defaults.set(data, forKey: snapshotKey)
         }
@@ -16,7 +25,7 @@ enum WidgetSnapshotWriter {
     }
 
     static func read() -> WidgetSnapshot? {
-        guard let defaults = UserDefaults(suiteName: appGroupId),
+        guard let defaults = sharedDefaults,
               let data = defaults.data(forKey: snapshotKey) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: data)
     }

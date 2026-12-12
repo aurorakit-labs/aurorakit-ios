@@ -98,6 +98,8 @@ struct JoinShopView: View {
                 }
             }
         }
+        .dismissKeyboardOnTap()
+        .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Tham gia shop")
     }
 

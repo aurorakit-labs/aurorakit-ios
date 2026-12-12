@@ -139,13 +139,17 @@ public struct CatalogProductDTO: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var priceVnd: Int64
+    /// Optional để máy bản cũ (chưa có trường này) vẫn giải mã được.
+    public var productDescription: String?
     public var barcodes: [String]
     public var isHidden: Bool
     public var revision: Int64
-    public init(id: String, name: String, priceVnd: Int64, barcodes: [String], isHidden: Bool, revision: Int64) {
+    public init(id: String, name: String, priceVnd: Int64, productDescription: String? = nil,
+                barcodes: [String], isHidden: Bool, revision: Int64) {
         self.id = id
         self.name = name
         self.priceVnd = priceVnd
+        self.productDescription = productDescription
         self.barcodes = barcodes
         self.isHidden = isHidden
         self.revision = revision
