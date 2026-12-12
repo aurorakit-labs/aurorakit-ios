@@ -59,6 +59,7 @@ struct CreateShopView: View {
     @State private var showPro = false
     @State private var showProLimitAlert = false
     @State private var showDatabaseAlert = false
+    @State private var createErrorAlert: String?
 
     /// Bản miễn phí dùng 1 cửa hàng; thêm cửa hàng thứ hai cần Pro (domain-v1).
     private var proLimitReached: Bool { !store.shops.isEmpty && !store.isPro }
@@ -68,17 +69,21 @@ struct CreateShopView: View {
         do {
             try store.createShop(name: name, useDemoData: useDemoData)
         } catch let error as DomainError {
+            #if DEBUG
+            print("QuayTapHoa: createShop DomainError \(error.code): \(error.userMessage)")
+            #endif
             if error == .proRequired {
                 showProLimitAlert = true
             } else {
                 errorText = error.userMessage
+                createErrorAlert = error.userMessage
             }
         } catch {
             #if DEBUG
-            errorText = "Không tạo được cửa hàng: \(error.localizedDescription)"
-            #else
-            errorText = "Không tạo được cửa hàng. Hãy thử lại."
+            print("QuayTapHoa: createShop error: \(error)")
             #endif
+            errorText = "Không tạo được cửa hàng. Hãy thử lại."
+            createErrorAlert = "Không tạo được cửa hàng: \(error.localizedDescription)"
         }
     }
 
@@ -156,6 +161,14 @@ struct CreateShopView: View {
             Button("Đóng", role: .cancel) {}
         } message: {
             Text("Bản miễn phí dùng 1 cửa hàng và bạn đang có \"\(existingShopName)\". Nâng cấp Pro Lifetime để thêm cửa hàng, hoặc vào cửa hàng hiện tại để bán tiếp.")
+        }
+        .alert("Không tạo được cửa hàng", isPresented: Binding(
+            get: { createErrorAlert != nil },
+            set: { if !$0 { createErrorAlert = nil } }
+        )) {
+            Button("Đã hiểu", role: .cancel) { createErrorAlert = nil }
+        } message: {
+            Text(createErrorAlert ?? "")
         }
         .alert("Dữ liệu sẽ không được lưu", isPresented: $showDatabaseAlert) {
             Button("Vẫn tạo để dùng thử") { doCreate() }

@@ -112,7 +112,14 @@ final class AppStore {
     }
 
     func reloadShops() {
-        shops = (try? repo.allShops()) ?? []
+        do {
+            shops = try repo.allShops()
+        } catch {
+            #if DEBUG
+            print("QuayTapHoa: allShops error: \(error)")
+            #endif
+            errorMessage = "Không đọc được danh sách cửa hàng đã lưu: \(error.localizedDescription)"
+        }
     }
 
     func selectShop(_ shop: Shop) {
