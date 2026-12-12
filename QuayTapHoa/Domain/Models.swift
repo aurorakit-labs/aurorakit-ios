@@ -442,7 +442,7 @@ public struct Entitlement: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public struct PrinterProfile: Codable, Equatable, Identifiable, Sendable {
+public struct PrinterProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
     public var shopId: String
     public var displayName: String
@@ -529,15 +529,48 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var revenueVnd: Int64
     public var orderCount: Int64
     public var updatedAtUtc: Int64
+    /// Doanh thu 7 ngày gần nhất (cũ → mới, phần tử cuối là hôm nay) cho biểu đồ widget.
+    public var dailyRevenues: [Int64]
+    /// Số đơn tương ứng từng ngày trong `dailyRevenues`.
+    public var dailyOrderCounts: [Int64]
+    /// Sản phẩm bán chạy nhất hôm nay (theo số lượng).
+    public var topProductName: String?
+    public var topProductQuantity: Int64
 
     public init(shopId: String, shopName: String, businessDate: String, revenueVnd: Int64,
-                orderCount: Int64, updatedAtUtc: Int64 = TimeUtil.nowMs()) {
+                orderCount: Int64, updatedAtUtc: Int64 = TimeUtil.nowMs(),
+                dailyRevenues: [Int64] = [], dailyOrderCounts: [Int64] = [],
+                topProductName: String? = nil, topProductQuantity: Int64 = 0) {
         self.shopId = shopId
         self.shopName = shopName
         self.businessDate = businessDate
         self.revenueVnd = revenueVnd
         self.orderCount = orderCount
         self.updatedAtUtc = updatedAtUtc
+        self.dailyRevenues = dailyRevenues
+        self.dailyOrderCounts = dailyOrderCounts
+        self.topProductName = topProductName
+        self.topProductQuantity = topProductQuantity
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case shopId, shopName, businessDate, revenueVnd, orderCount, updatedAtUtc
+        case dailyRevenues, dailyOrderCounts, topProductName, topProductQuantity
+    }
+
+    /// Snapshot cũ (trước khi có biểu đồ) vẫn giải mã được: trường mới thiếu thì dùng mặc định.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        shopId = try container.decode(String.self, forKey: .shopId)
+        shopName = try container.decode(String.self, forKey: .shopName)
+        businessDate = try container.decode(String.self, forKey: .businessDate)
+        revenueVnd = try container.decode(Int64.self, forKey: .revenueVnd)
+        orderCount = try container.decode(Int64.self, forKey: .orderCount)
+        updatedAtUtc = try container.decode(Int64.self, forKey: .updatedAtUtc)
+        dailyRevenues = try container.decodeIfPresent([Int64].self, forKey: .dailyRevenues) ?? []
+        dailyOrderCounts = try container.decodeIfPresent([Int64].self, forKey: .dailyOrderCounts) ?? []
+        topProductName = try container.decodeIfPresent(String.self, forKey: .topProductName)
+        topProductQuantity = try container.decodeIfPresent(Int64.self, forKey: .topProductQuantity) ?? 0
     }
 }
 

@@ -47,6 +47,9 @@
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_quaytaphoa._tcp</string>
+		<string>_pdl-datastream._tcp</string>
+		<string>_ipp._tcp</string>
+		<string>_printer._tcp</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Quầy Tạp Hóa dùng Bluetooth để kết nối máy in nhiệt in phiếu bán hàng.</string>

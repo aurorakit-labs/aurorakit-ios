@@ -56,31 +56,13 @@ struct PrintersView: View {
                 }
             }
             Section {
-                Button {
+                PrimaryButton(title: "Tìm máy in", systemImage: "magnifyingglass") {
                     showDiscovery = true
-                } label: {
-                    Label("Tìm máy in Bluetooth", systemImage: "magnifyingglass")
                 }
-                .frame(minHeight: AppTheme.minTouch)
-                Button {
-                    guard let shop = store.currentShop else { return }
-                    newLANProfile = PrinterProfile(shopId: shop.id, displayName: "Máy in LAN",
-                                                   transport: "lan", host: "", port: 9100)
-                } label: {
-                    Label("Thêm máy in LAN", systemImage: "network")
-                }
-                .frame(minHeight: AppTheme.minTouch)
-                Button {
-                    guard let shop = store.currentShop else { return }
-                    newLANProfile = PrinterProfile(shopId: shop.id, displayName: "Giả lập ESC/POS trên máy tính",
-                                                   transport: "lan", host: Self.defaultEmulatorHost, port: 9100,
-                                                   isEmulator: true)
-                } label: {
-                    Label("Thêm giả lập máy in (dev)", systemImage: "desktopcomputer")
-                }
-                .frame(minHeight: AppTheme.minTouch)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
             } footer: {
-                Text("Giả lập chỉ là hồ sơ LAN lưu trên máy dev. Mở phần mềm giả lập ESC/POS trên máy tính, nhập IP của máy tính và cổng 9100. Bản TestFlight không tự tạo hồ sơ giả lập.")
+                Text("Một lần tìm cho cả máy in Bluetooth và máy in mạng LAN. Giả lập ESC/POS trên máy tính thường không tự xuất hiện trong danh sách — nhập IP của máy tính ở mục nhập tay trong màn tìm kiếm.")
             }
         }
         .navigationTitle("Máy in của tôi")
@@ -111,60 +93,110 @@ struct PrintersView: View {
     }
 }
 
-/// S22 Tìm và kết nối máy in: trạng thái đang tìm, quyền Bluetooth.
+/// S22 Tìm và kết nối máy in: một lần tìm cho cả Bluetooth và mạng LAN,
+/// kèm nhập IP tay cho máy in/giả lập không quảng bá Bonjour.
 struct PrinterDiscoveryView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var found: [(identifier: String, name: String)] = []
-    @State private var isSearching = true
+    @State private var foundBLE: [(identifier: String, name: String)] = []
+    @State private var foundLAN: [DiscoveredLANPrinter] = []
     @State private var bluetoothState: CBManagerState = .unknown
-    @State private var selected: (identifier: String, name: String)?
+    @State private var selectedProfile: PrinterProfile?
 
     var body: some View {
         List {
             Section {
+                HStack(spacing: AppTheme.space12) {
+                    ProgressView()
+                    Text("Đang tìm máy in Bluetooth và máy in mạng… Hãy bật máy in, đưa lại gần và nối cùng Wi-Fi.")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+                .frame(minHeight: AppTheme.minTouch)
                 switch bluetoothState {
                 case .poweredOff:
-                    ErrorBanner(message: "Bluetooth đang tắt. Hãy bật Bluetooth để tìm máy in.", retryTitle: "Mở Cài đặt") {
+                    ErrorBanner(message: "Bluetooth đang tắt nên không tìm được máy in Bluetooth. Máy in mạng vẫn tìm được.", retryTitle: "Mở Cài đặt") {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
                         }
                     }
                 case .unauthorized:
-                    ErrorBanner(message: "App chưa có quyền Bluetooth. Hãy cấp quyền trong Cài đặt để kết nối máy in.", retryTitle: "Mở Cài đặt") {
+                    ErrorBanner(message: "App chưa có quyền Bluetooth nên không tìm được máy in Bluetooth. Máy in mạng vẫn tìm được.", retryTitle: "Mở Cài đặt") {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
                         }
                     }
                 default:
-                    if isSearching {
-                        HStack(spacing: AppTheme.space12) {
-                            ProgressView()
-                            Text("Đang tìm máy in gần đây… Hãy bật máy in và đưa lại gần.")
-                                .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
-                        }
-                        .frame(minHeight: AppTheme.minTouch)
-                    }
+                    EmptyView()
                 }
             }
-            Section("Máy in tìm thấy") {
-                if found.isEmpty {
-                    Text("Chưa thấy máy in nào. Kiểm tra máy in đã bật và chưa kết nối với máy khác.")
+            Section("Máy in Bluetooth") {
+                if foundBLE.isEmpty {
+                    Text("Chưa thấy máy in Bluetooth nào. Kiểm tra máy in đã bật và chưa kết nối với máy khác.")
                         .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
                 }
-                ForEach(found, id: \.identifier) { printer in
+                ForEach(foundBLE, id: \.identifier) { printer in
                     Button {
-                        selected = printer
+                        selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                                         displayName: printer.name,
+                                                         peripheralIdentifier: printer.identifier)
                     } label: {
-                        HStack {
+                        HStack(spacing: AppTheme.space12) {
                             Image(systemName: "printer.fill").foregroundStyle(AppTheme.palette.primaryButton)
                             Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
                             Spacer()
+                            StatusBadge(text: "BLE", systemImage: "dot.radiowaves.left.and.right", color: AppTheme.palette.selectedText)
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                         }
                         .frame(minHeight: AppTheme.minTouch)
                     }
                 }
+            }
+            Section("Máy in mạng LAN") {
+                if foundLAN.isEmpty {
+                    Text("Chưa thấy máy in mạng nào tự quảng bá. Máy in LAN và giả lập trên máy tính có thể nhập IP tay ở dưới.")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+                ForEach(foundLAN) { printer in
+                    Button {
+                        selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                                         displayName: printer.name,
+                                                         transport: "lan", host: printer.host, port: printer.port)
+                    } label: {
+                        HStack(spacing: AppTheme.space12) {
+                            Image(systemName: "printer.fill").foregroundStyle(AppTheme.palette.primaryButton)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
+                                Text("\(printer.host):\(printer.port)").font(.caption.monospaced())
+                                    .foregroundStyle(AppTheme.palette.textSecondary)
+                            }
+                            Spacer()
+                            StatusBadge(text: "LAN", systemImage: "network", color: AppTheme.palette.selectedText)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        .frame(minHeight: AppTheme.minTouch)
+                    }
+                }
+            }
+            Section {
+                Button {
+                    selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                                     displayName: "Máy in LAN",
+                                                     transport: "lan", host: "", port: 9100)
+                } label: {
+                    Label("Nhập IP máy in thủ công", systemImage: "keyboard")
+                        .frame(minHeight: AppTheme.minTouch)
+                }
+                Button {
+                    selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                                     displayName: "Giả lập ESC/POS trên máy tính",
+                                                     transport: "lan", host: PrintersView.defaultEmulatorHost,
+                                                     port: 9100, isEmulator: true)
+                } label: {
+                    Label("Giả lập máy in trên máy tính (dev)", systemImage: "desktopcomputer")
+                        .frame(minHeight: AppTheme.minTouch)
+                }
+            } footer: {
+                Text("Giả lập: mở phần mềm giả lập ESC/POS trên Mac/PC cho nghe cổng 9100, nhập IP của máy tính. iPhone thật dùng IP LAN của máy tính; Simulator dùng 127.0.0.1. Cùng đường LAN này dùng cho máy in mạng thật.")
             }
         }
         .navigationTitle("Tìm máy in")
@@ -175,29 +207,24 @@ struct PrinterDiscoveryView: View {
         }
         .onAppear {
             bluetoothState = store.printService.bluetoothState
-            store.printService.startDiscovery { identifier, name in
-                if !found.contains(where: { $0.identifier == identifier }) {
-                    found.append((identifier, name))
+            store.printService.startUnifiedDiscovery(
+                onBLEFound: { identifier, name in
+                    if !foundBLE.contains(where: { $0.identifier == identifier }) {
+                        foundBLE.append((identifier, name))
+                    }
+                    bluetoothState = store.printService.bluetoothState
+                },
+                onLANFound: { printer in
+                    if !foundLAN.contains(printer) {
+                        foundLAN.append(printer)
+                    }
                 }
-                bluetoothState = store.printService.bluetoothState
-            }
+            )
         }
-        .onDisappear { store.printService.stopDiscovery() }
-        .navigationDestination(item: Binding(
-            get: { selected.map { DiscoveredPrinter(identifier: $0.identifier, name: $0.name) } },
-            set: { selected = $0.map { ($0.identifier, $0.name) } }
-        )) { printer in
-            PrinterConfigView(profile: PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                                      displayName: printer.name,
-                                                      peripheralIdentifier: printer.identifier),
-                              isNew: true)
+        .onDisappear { store.printService.stopUnifiedDiscovery() }
+        .navigationDestination(item: $selectedProfile) { profile in
+            PrinterConfigView(profile: profile, isNew: true)
         }
-    }
-
-    struct DiscoveredPrinter: Identifiable, Hashable {
-        var identifier: String
-        var name: String
-        var id: String { identifier }
     }
 }
 
@@ -258,9 +285,22 @@ struct PrinterConfigView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 if let testResult {
-                    Label(testResult, systemImage: testSuccess == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(testSuccess == true ? AppTheme.palette.success : AppTheme.palette.error)
+                    // Banner cùng bề rộng và lề với nút In thử để hai khối thẳng hàng, cân đối.
+                    HStack(alignment: .top, spacing: AppTheme.space8) {
+                        Image(systemName: testSuccess == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(testSuccess == true ? AppTheme.palette.success : AppTheme.palette.error)
+                        Text(testResult)
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.palette.textPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(AppTheme.space12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background((testSuccess == true ? AppTheme.palette.success : AppTheme.palette.error).opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusCard))
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .accessibilityLabel(testResult)
                 }
             } footer: {
                 Text("Nếu máy in hết giấy hoặc mất kết nối giữa chừng, app báo chưa rõ kết quả thay vì tự in lại. Hãy kiểm tra giấy rồi bấm In thử/In lại.")
@@ -283,15 +323,17 @@ struct PrinterConfigView: View {
         isTesting = true
         testResult = nil
         Task {
-            let ok = await store.printService.printTest(shopName: store.currentShop?.name ?? "Quầy Tạp Hóa",
-                                                        profile: profile)
+            let result = await store.printService.printTestResult(shopName: store.currentShop?.name ?? "Quầy Tạp Hóa",
+                                                                  profile: profile)
             isTesting = false
-            testSuccess = ok
-            testResult = ok
-                ? "Đã gửi dữ liệu in thử. Kiểm tra phiếu có đủ mã đơn, số tiền, QR và tiếng Việt không."
-                : (profile.isLAN
-                   ? "Chưa gửi được dữ liệu in. Kiểm tra IP/cổng, máy giả lập hoặc máy in LAN đã mở và cùng mạng Wi-Fi."
-                   : "Chưa gửi được dữ liệu in. Kiểm tra Bluetooth, giấy và khoảng cách tới máy in.")
+            switch result {
+            case .success:
+                testSuccess = true
+                testResult = "Đã gửi dữ liệu in thử. Kiểm tra phiếu có đủ mã đơn, số tiền, QR và tiếng Việt không."
+            case .failure(let error):
+                testSuccess = false
+                testResult = error.userMessage(profile: profile)
+            }
         }
     }
 }

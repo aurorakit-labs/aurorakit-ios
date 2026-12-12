@@ -465,6 +465,78 @@ enum PrintTransportError: Error {
     case timeout
     case invalidEndpoint
     case connectionFailed
+
+    /// Câu báo lỗi cụ thể cho người dùng, tách rõ từng nguyên nhân để sửa đúng chỗ.
+    func userMessage(profile: PrinterProfile) -> String {
+        switch self {
+        case .bluetoothUnavailable:
+            return "Bluetooth đang tắt hoặc app chưa có quyền Bluetooth. Hãy bật Bluetooth và cấp quyền trong Cài đặt."
+        case .printerNotFound:
+            return "Không thấy máy in Bluetooth. Hãy bật máy in, đưa lại gần điện thoại và chọn lại trong Tìm máy in."
+        case .writeFailed:
+            return "Mất kết nối khi đang gửi dữ liệu in. Hãy kiểm tra giấy trên máy in trước khi in lại."
+        case .timeout:
+            return profile.isLAN
+                ? "Máy in không phản hồi. Kiểm tra IP/cổng \(profile.endpointDescription), máy giả lập hoặc máy in LAN đã mở và cùng mạng Wi-Fi."
+                : "Máy in Bluetooth không phản hồi. Hãy kiểm tra máy in đã bật, còn giấy và ở gần điện thoại."
+        case .invalidEndpoint:
+            return "Địa chỉ IP hoặc cổng chưa đúng. Kiểm tra lại IP của máy in/giả lập và cổng 9100."
+        case .connectionFailed:
+            return "Không kết nối được tới \(profile.endpointDescription). Kiểm tra máy in/giả lập đã mở và điện thoại cùng mạng Wi-Fi."
+        }
+    }
+}
+
+/// Máy in LAN tìm thấy qua Bonjour (mDNS): tên hiển thị + host/cổng để in TCP 9100.
+struct DiscoveredLANPrinter: Identifiable, Hashable {
+    var name: String
+    var host: String
+    var port: Int64
+    var id: String { "\(host):\(port)" }
+}
+
+/// Quét máy in mạng qua Bonjour: _pdl-datastream (RAW 9100), _ipp, _printer.
+/// Giả lập ESC/POS trên máy tính thường không quảng bá Bonjour nên vẫn có lối nhập IP tay.
+@MainActor
+final class LANPrinterDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    private let browser = NetServiceBrowser()
+    private var resolving: [NetService] = []
+    var onFound: ((DiscoveredLANPrinter) -> Void)?
+
+    override init() {
+        super.init()
+        browser.delegate = self
+    }
+
+    func start() {
+        browser.searchForServices(ofType: "_pdl-datastream._tcp", inDomain: "local.")
+        browser.searchForServices(ofType: "_ipp._tcp", inDomain: "local.")
+        browser.searchForServices(ofType: "_printer._tcp", inDomain: "local.")
+    }
+
+    func stop() {
+        browser.stop()
+        resolving.forEach { $0.stop() }
+        resolving.removeAll()
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        service.delegate = self
+        resolving.append(service)
+        service.resolve(withTimeout: 5)
+    }
+
+    func netServiceDidResolveAddress(_ sender: NetService) {
+        defer { resolving.removeAll { $0 === sender } }
+        guard let hostName = sender.hostName else { return }
+        let host = hostName.hasSuffix(".") ? String(hostName.dropLast()) : hostName
+        // Ưu tiên cổng RAW 9100 cho ESC/POS; IPP (631) không nhận ESC/POS thô nên vẫn dùng 9100.
+        onFound?(DiscoveredLANPrinter(name: sender.name, host: host, port: 9100))
+    }
+
+    func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        resolving.removeAll { $0 === sender }
+    }
 }
 
 /// Transport BLE: quét, kết nối, ghi theo chunk. Kết quả "sent" chỉ khi mọi chunk ghi thành công
@@ -685,7 +757,10 @@ final class PrintService {
         let job = (try? repo.createPrintJob(orderId: receipt.order.id, printerProfileId: profile.id))
             ?? PrintJob(orderId: receipt.order.id, printerProfileId: profile.id)
         try? repo.updatePrintJob(id: job.id, status: .sending)
-        let data = ESCPOSDriver.printData(receipt: receipt, profile: profile)
+        // Dựng bitmap ESC/POS ngoài luồng chính để giao diện không khựng khi in.
+        let data = await Task.detached(priority: .userInitiated) {
+            ESCPOSDriver.printData(receipt: receipt, profile: profile)
+        }.value
         let result = await send(data: data, profile: profile)
         let finalStatus: PrintJobStatus
         var errorCode: String?
@@ -721,10 +796,16 @@ final class PrintService {
     }
 
     func printTest(shopName: String, profile: PrinterProfile) async -> Bool {
-        let data = ESCPOSDriver.testData(shopName: shopName, profile: profile)
-        let result = await send(data: data, profile: profile)
-        if case .success = result { return true }
+        if case .success = await printTestResult(shopName: shopName, profile: profile) { return true }
         return false
+    }
+
+    /// In thử kèm kết quả chi tiết để màn cấu hình báo đúng nguyên nhân khi lỗi.
+    func printTestResult(shopName: String, profile: PrinterProfile) async -> Result<Void, PrintTransportError> {
+        let data = await Task.detached(priority: .userInitiated) {
+            ESCPOSDriver.testData(shopName: shopName, profile: profile)
+        }.value
+        return await send(data: data, profile: profile)
     }
 
     var bluetoothState: CBManagerState { transport.state }
@@ -738,5 +819,22 @@ final class PrintService {
 
     func stopDiscovery() {
         transport.stopScan()
+    }
+
+    // MARK: - Tìm máy in hợp nhất (Bluetooth + LAN)
+
+    private let lanDiscovery = LANPrinterDiscovery()
+
+    /// Một lần tìm cho cả hai đường: Bluetooth BLE và máy in mạng Bonjour.
+    func startUnifiedDiscovery(onBLEFound: @escaping (String, String) -> Void,
+                               onLANFound: @escaping (DiscoveredLANPrinter) -> Void) {
+        startDiscovery(onFound: onBLEFound)
+        lanDiscovery.onFound = onLANFound
+        lanDiscovery.start()
+    }
+
+    func stopUnifiedDiscovery() {
+        stopDiscovery()
+        lanDiscovery.stop()
     }
 }

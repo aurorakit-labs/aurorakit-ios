@@ -76,7 +76,7 @@ struct QuantityStepper: View {
     var onChange: (Int64) -> Void
 
     var body: some View {
-        HStack(spacing: AppTheme.space8) {
+        HStack(spacing: 2) {
             Button {
                 onChange(quantity - 1)
             } label: {
@@ -87,7 +87,7 @@ struct QuantityStepper: View {
             .accessibilityLabel("Giảm số lượng")
             Text("\(quantity)")
                 .font(.money(.headline))
-                .frame(minWidth: 32)
+                .frame(width: 36)
                 .accessibilityLabel("Số lượng \(quantity)")
             Button {
                 onChange(quantity + 1)
@@ -99,6 +99,35 @@ struct QuantityStepper: View {
             .accessibilityLabel("Tăng số lượng")
         }
         .foregroundStyle(AppTheme.palette.primaryButton)
+        // Chiều rộng cố định để nút tăng/giảm thẳng hàng giữa các dòng,
+        // không lệch theo độ dài số tiền của từng sản phẩm.
+        .frame(width: 128)
+    }
+}
+
+/// Dòng giỏ hàng dùng chung cho màn quét và giỏ hàng: cột tên co giãn,
+/// cột nút tăng/giảm và cột tiền cố định nên mọi dòng luôn cân đối.
+struct CartLineRow: View {
+    var line: CartLine
+    var onQuantityChange: (Int64) -> Void
+
+    var body: some View {
+        HStack(spacing: AppTheme.space8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.productNameSnapshot)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                    .lineLimit(2)
+                Text("\(Money.format(line.unitPriceVndSnapshot)) × \(line.quantity)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(AppTheme.palette.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            QuantityStepper(quantity: line.quantity, onChange: onQuantityChange)
+            MoneyText(vnd: line.lineTotalVnd, font: .money(.headline))
+                .frame(width: 104, alignment: .trailing)
+        }
+        .padding(.vertical, AppTheme.space4)
     }
 }
 
@@ -127,37 +156,67 @@ struct ProductRow: View {
 
     var body: some View {
         HStack(spacing: AppTheme.space12) {
-            VStack(alignment: .leading, spacing: 2) {
+            productAvatar
+            VStack(alignment: .leading, spacing: 3) {
                 Text(item.product.name)
-                    .font(.body.weight(.medium))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(AppTheme.palette.textPrimary)
                     .lineLimit(2)
                 if let productDescription = item.product.productDescription, !productDescription.isEmpty {
                     Text(productDescription)
                         .font(.caption)
                         .foregroundStyle(AppTheme.palette.textSecondary)
-                        .lineLimit(2)
+                        .lineLimit(1)
                 }
-                if let barcode = item.barcode {
-                    Text(barcode)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(AppTheme.palette.textSecondary)
-                }
-                if item.product.isHidden {
-                    StatusBadge(text: "Đã ẩn", systemImage: "eye.slash", color: AppTheme.palette.textSecondary)
+                HStack(spacing: AppTheme.space8) {
+                    if let barcode = item.barcode {
+                        Label(barcode, systemImage: "barcode")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                    if item.product.isHidden {
+                        StatusBadge(text: "Đã ẩn", systemImage: "eye.slash", color: AppTheme.palette.textSecondary)
+                    }
                 }
             }
-            Spacer()
-            if quantityInCart > 0 {
-                StatusBadge(text: "×\(quantityInCart)", systemImage: "cart.fill", color: AppTheme.palette.selectedText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 4) {
+                MoneyText(vnd: item.product.priceVnd, font: .money(.headline))
+                if quantityInCart > 0 {
+                    StatusBadge(text: "×\(quantityInCart) trong giỏ", systemImage: "cart.fill", color: AppTheme.palette.selectedText)
+                }
             }
-            MoneyText(vnd: item.product.priceVnd, font: .money(.headline))
         }
         .padding(.vertical, AppTheme.space8)
         .contentShape(Rectangle())
         .modifier(TapIfNeeded(action: onTap))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.product.name), \(Money.format(item.product.priceVnd))")
+    }
+
+    /// Hình đại diện chữ cái đầu với màu theo tên, giúp danh sách đỡ đơn điệu và dễ quét mắt.
+    private var productAvatar: some View {
+        let initial = item.product.name.trimmingCharacters(in: .whitespaces).first.map(String.init) ?? "?"
+        return Text(initial.uppercased())
+            .font(.headline.bold())
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .background(Self.avatarColor(for: item.product.name))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .accessibilityHidden(true)
+    }
+
+    private static func avatarColor(for name: String) -> Color {
+        let palette: [Color] = [
+            Color(red: 0.027, green: 0.365, blue: 0.337),
+            Color(red: 0.09, green: 0.45, blue: 0.27),
+            Color(red: 0.55, green: 0.35, blue: 0.0),
+            Color(red: 0.13, green: 0.35, blue: 0.55),
+            Color(red: 0.45, green: 0.20, blue: 0.45),
+            Color(red: 0.60, green: 0.25, blue: 0.20),
+        ]
+        let hash = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+        return palette[abs(hash) % palette.count]
     }
 }
 
