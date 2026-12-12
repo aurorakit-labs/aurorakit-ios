@@ -1,75 +1,130 @@
 import SwiftUI
 
-/// Adaptive root: TabView + NavigationStack on compact (iPhone),
-/// NavigationSplitView + left rail on regular (iPad).
-public struct RootView: View {
+/// Khung điều hướng chính.
+/// - Chưa có cửa hàng: S01 Chào mừng → S02 Tạo cửa hàng (hoặc tham gia quầy S15/S16).
+/// - iPhone (compact): TabView 4 tab Trang chủ / Sản phẩm / Đơn hàng / Cài đặt.
+/// - iPad (regular): NavigationSplitView với sidebar native.
+/// Luồng bán lõi: Trang chủ → S08 Quét → S09 Giỏ → S10 Thanh toán → S11 Bill → Đơn mới.
+struct RootView: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var sidebarSelection: AppStore.Tab? = .home
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var selectedTab: AppTab = .home
+    @State private var sellingPresented = false
+    @State private var sidebarSelection: AppTab? = .home
 
-    public init() {}
-
-    public var body: some View {
-        Group {
-            if horizontalSizeClass == .regular {
-                NavigationSplitView {
-                    List(selection: $sidebarSelection) {
-                        Label("Trang chủ", systemImage: "house.fill").tag(AppStore.Tab.home)
-                        Label("Sản phẩm", systemImage: "list.bullet").tag(AppStore.Tab.catalog)
-                        Label("Quét mã", systemImage: "barcode.viewfinder").tag(AppStore.Tab.scan)
-                        Label("Giỏ hàng", systemImage: "cart.fill").tag(AppStore.Tab.cart)
-                    }
-                    .listStyle(.sidebar)
-                    .navigationTitle("Quầy Tạp Hóa")
-                } detail: {
-                    NavigationStack {
-                        detailView
-                    }
-                }
-                .onChange(of: sidebarSelection) { _, newValue in
-                    if let newValue { store.selectedTab = newValue }
-                }
-                .onChange(of: store.selectedTab) { _, newValue in
-                    sidebarSelection = newValue
-                }
-            } else {
-                TabView(selection: Binding(
-                    get: { store.selectedTab },
-                    set: { store.selectedTab = $0 }
-                )) {
-                    NavigationStack { DashboardView() }
-                        .tabItem { Label("Trang chủ", systemImage: "house.fill") }
-                        .tag(AppStore.Tab.home)
-                    NavigationStack { CatalogView() }
-                        .tabItem { Label("Sản phẩm", systemImage: "list.bullet") }
-                        .tag(AppStore.Tab.catalog)
-                    NavigationStack { ScanView() }
-                        .tabItem { Label("Quét", systemImage: "barcode.viewfinder") }
-                        .tag(AppStore.Tab.scan)
-                    NavigationStack { CartView() }
-                        .tabItem { Label("Giỏ hàng", systemImage: "cart.fill") }
-                        .tag(AppStore.Tab.cart)
-                        .badge(store.itemCount)
-                }
+    enum AppTab: String, CaseIterable, Identifiable {
+        case home, products, orders, settings
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .home: return "Trang chủ"
+            case .products: return "Sản phẩm"
+            case .orders: return "Đơn hàng"
+            case .settings: return "Cài đặt"
             }
         }
-        .alert("Đã xảy ra lỗi", isPresented: Binding(
+        var systemImage: String {
+            switch self {
+            case .home: return "house.fill"
+            case .products: return "shippingbox.fill"
+            case .orders: return "list.bullet.rectangle.fill"
+            case .settings: return "gearshape.fill"
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if !store.isReady {
+                ProgressView("Đang mở Quầy Tạp Hóa…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppTheme.palette.appBackground)
+            } else if store.shops.isEmpty {
+                OnboardingView()
+            } else if sizeClass == .regular {
+                ipadLayout
+            } else {
+                iphoneLayout
+            }
+        }
+        .background(AppTheme.palette.appBackground)
+        .fullScreenCover(isPresented: $sellingPresented) {
+            SellingFlowView()
+        }
+        .alert("Có lỗi xảy ra", isPresented: Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
         )) {
-            Button("OK", role: .cancel) {}
+            Button("Đã hiểu", role: .cancel) { store.errorMessage = nil }
         } message: {
             Text(store.errorMessage ?? "")
         }
     }
 
-    @ViewBuilder
-    private var detailView: some View {
-        switch store.selectedTab {
-        case .home: DashboardView()
-        case .catalog: CatalogView()
-        case .scan: ScanView()
-        case .cart: CartView()
+    private var iphoneLayout: some View {
+        TabView(selection: $selectedTab) {
+            NavigationStack {
+                HomeView(onStartSelling: { sellingPresented = true },
+                         onOpenOrders: { selectedTab = .orders },
+                         onOpenSettings: { selectedTab = .settings })
+            }
+            .tabItem { Label(AppTab.home.title, systemImage: AppTab.home.systemImage) }
+            .tag(AppTab.home)
+
+            NavigationStack {
+                ProductListView(onStartSelling: { sellingPresented = true })
+            }
+            .tabItem { Label(AppTab.products.title, systemImage: AppTab.products.systemImage) }
+            .tag(AppTab.products)
+
+            NavigationStack {
+                OrderListView()
+            }
+            .tabItem { Label(AppTab.orders.title, systemImage: AppTab.orders.systemImage) }
+            .tag(AppTab.orders)
+
+            NavigationStack {
+                SettingsView()
+            }
+            .tabItem { Label(AppTab.settings.title, systemImage: AppTab.settings.systemImage) }
+            .tag(AppTab.settings)
         }
+        .tint(AppTheme.palette.primaryButton)
+    }
+
+    private var ipadLayout: some View {
+        NavigationSplitView {
+            List(selection: $sidebarSelection) {
+                Section(store.currentShop?.name ?? "Quầy Tạp Hóa") {
+                    ForEach(AppTab.allCases) { tab in
+                        Label(tab.title, systemImage: tab.systemImage).tag(tab)
+                    }
+                }
+                Section {
+                    Button {
+                        sellingPresented = true
+                    } label: {
+                        Label("Quét mã bán hàng", systemImage: "barcode.viewfinder")
+                    }
+                }
+            }
+            .navigationTitle("Quầy Tạp Hóa")
+        } detail: {
+            NavigationStack {
+                switch sidebarSelection ?? .home {
+                case .home:
+                    HomeView(onStartSelling: { sellingPresented = true },
+                             onOpenOrders: { sidebarSelection = .orders },
+                             onOpenSettings: { sidebarSelection = .settings })
+                case .products:
+                    ProductListView(onStartSelling: { sellingPresented = true })
+                case .orders:
+                    OrderListView()
+                case .settings:
+                    SettingsView()
+                }
+            }
+        }
+        .tint(AppTheme.palette.primaryButton)
     }
 }

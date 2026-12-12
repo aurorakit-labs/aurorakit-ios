@@ -1,1 +1,224 @@
-{"description":"Fixture bắt buộc dùng chung cho cả hai repo (iOS + Android). Cùng một bộ fixture phải cho cùng một kết quả ở cả hai app.","formatVersion":"1.0.0","products":[{"barcode":"000001","name":"Mì Hảo Hảo","priceVnd":4500},{"barcode":"000002","name":"Coca-Cola","priceVnd":10000},{"barcode":"000003","name":"Oreo","priceVnd":15000}],"scenarios":[{"description":"Quét lần lượt 000001 ×5, 000002 ×2, 000003 ×1","expected":{"itemCount":8,"lineCount":3,"subtotalVnd":57500},"id":"cart-total","scans":[{"barcode":"000001","times":5},{"barcode":"000002","times":2},{"barcode":"000003","times":1}]},{"description":"Tiền mặt 100.000đ cho đơn 57.500đ","discountVnd":0,"expected":{"canSave":true,"changeVnd":42500,"totalVnd":57500},"id":"cash-exact-change","subtotalVnd":57500,"tenderedVnd":100000},{"description":"Giảm 2.500đ thì tổng 55.000đ","discountVnd":2500,"expected":{"canSave":true,"changeVnd":45000,"totalVnd":55000},"id":"cash-with-discount","subtotalVnd":57500,"tenderedVnd":100000},{"description":"Tiền mặt 54.999đ cho đơn đã giảm còn 55.000đ → KHÔNG được lưu đơn","discountVnd":2500,"expected":{"canSave":false,"changeVnd":null,"totalVnd":55000},"id":"cash-insufficient-with-discount","subtotalVnd":57500,"tenderedVnd":54999},{"cases":[{"discountVnd":-1,"subtotalVnd":57500,"valid":false},{"discountVnd":0,"subtotalVnd":57500,"valid":true},{"discountVnd":57500,"subtotalVnd":57500,"valid":true},{"discountVnd":57501,"subtotalVnd":57500,"valid":false}],"description":"Giảm giá phải nằm trong 0 … tạm tính","id":"discount-bounds"},{"barcode":"000001","description":"Mã 000001 giữ số 0 đầu, khác với mã 1","expected":{"notEqualTo":"1","storedAs":"000001"},"id":"barcode-leading-zeros"},{"barcode":"000001","description":"Thêm mã đã tồn tại trong shop → từ chối","expected":{"rejected":true},"id":"duplicate-barcode"},{"description":"Bấm xác nhận 2 lần (cùng idempotency key) → chỉ 1 đơn","expected":{"ordersCreated":1},"id":"double-confirm"}],"shop":{"currency":"VND","name":"Tạp hóa Minh Anh","timezone":"Asia/Ho_Chi_Minh"}}
+{
+  "description": "Fixture bắt buộc dùng chung cho cả hai repo (iOS + Android). Cùng một bộ fixture phải cho cùng một kết quả ở cả hai app. Scenario mở rộng (transfer-confirmed, price-snapshot, cancel-excluded-from-revenue, lan-replay-dedupe) dùng schema cart/payment/expected của bản M1–M4.",
+  "formatVersion": "1.0.0",
+  "products": [
+    {
+      "barcode": "000001",
+      "name": "Mì Hảo Hảo",
+      "priceVnd": 4500
+    },
+    {
+      "barcode": "000002",
+      "name": "Coca-Cola",
+      "priceVnd": 10000
+    },
+    {
+      "barcode": "000003",
+      "name": "Oreo",
+      "priceVnd": 15000
+    }
+  ],
+  "scenarios": [
+    {
+      "description": "Quét lần lượt 000001 ×5, 000002 ×2, 000003 ×1",
+      "expected": {
+        "itemCount": 8,
+        "lineCount": 3,
+        "subtotalVnd": 57500
+      },
+      "id": "cart-total",
+      "scans": [
+        {
+          "barcode": "000001",
+          "times": 5
+        },
+        {
+          "barcode": "000002",
+          "times": 2
+        },
+        {
+          "barcode": "000003",
+          "times": 1
+        }
+      ]
+    },
+    {
+      "description": "Tiền mặt 100.000đ cho đơn 57.500đ",
+      "discountVnd": 0,
+      "expected": {
+        "canSave": true,
+        "changeVnd": 42500,
+        "totalVnd": 57500
+      },
+      "id": "cash-exact-change",
+      "subtotalVnd": 57500,
+      "tenderedVnd": 100000
+    },
+    {
+      "description": "Giảm 2.500đ thì tổng 55.000đ",
+      "discountVnd": 2500,
+      "expected": {
+        "canSave": true,
+        "changeVnd": 45000,
+        "totalVnd": 55000
+      },
+      "id": "cash-with-discount",
+      "subtotalVnd": 57500,
+      "tenderedVnd": 100000
+    },
+    {
+      "description": "Tiền mặt 54.999đ cho đơn đã giảm còn 55.000đ → KHÔNG được lưu đơn",
+      "discountVnd": 2500,
+      "expected": {
+        "canSave": false,
+        "changeVnd": null,
+        "totalVnd": 55000
+      },
+      "id": "cash-insufficient-with-discount",
+      "subtotalVnd": 57500,
+      "tenderedVnd": 54999
+    },
+    {
+      "cases": [
+        {
+          "discountVnd": -1,
+          "subtotalVnd": 57500,
+          "valid": false
+        },
+        {
+          "discountVnd": 0,
+          "subtotalVnd": 57500,
+          "valid": true
+        },
+        {
+          "discountVnd": 57500,
+          "subtotalVnd": 57500,
+          "valid": true
+        },
+        {
+          "discountVnd": 57501,
+          "subtotalVnd": 57500,
+          "valid": false
+        }
+      ],
+      "description": "Giảm giá phải nằm trong 0 … tạm tính",
+      "id": "discount-bounds"
+    },
+    {
+      "barcode": "000001",
+      "description": "Mã 000001 giữ số 0 đầu, khác với mã 1",
+      "expected": {
+        "notEqualTo": "1",
+        "storedAs": "000001"
+      },
+      "id": "barcode-leading-zeros"
+    },
+    {
+      "barcode": "000001",
+      "description": "Thêm mã đã tồn tại trong shop → từ chối",
+      "expected": {
+        "rejected": true
+      },
+      "id": "duplicate-barcode"
+    },
+    {
+      "description": "Bấm xác nhận 2 lần (cùng idempotency key) → chỉ 1 đơn",
+      "expected": {
+        "ordersCreated": 1
+      },
+      "id": "double-confirm"
+    },
+    {
+      "cart": [
+        {
+          "barcode": "000001",
+          "quantity": 5
+        },
+        {
+          "barcode": "000002",
+          "quantity": 2
+        },
+        {
+          "barcode": "000003",
+          "quantity": 1
+        }
+      ],
+      "description": "Chuyển khoản, người bán xác nhận đã nhận đủ",
+      "discountVnd": 0,
+      "expected": {
+        "changeVnd": null,
+        "saved": true,
+        "subtotalVnd": 57500,
+        "totalVnd": 57500
+      },
+      "id": "checkout-transfer-confirmed",
+      "payment": {
+        "method": "transfer",
+        "sellerConfirmed": true
+      }
+    },
+    {
+      "cart": [
+        {
+          "barcode": "000003",
+          "quantity": 1
+        }
+      ],
+      "description": "Đổi giá Oreo sau khi đã thêm vào giỏ không tự đổi giá trong giỏ",
+      "expected": {
+        "cartUnitPriceVnd": 15000,
+        "promptBeforeApplyingNewPrice": true
+      },
+      "id": "price-snapshot",
+      "thenChangeCatalogPrice": {
+        "barcode": "000003",
+        "newPriceVnd": 16000
+      }
+    },
+    {
+      "cart": [
+        {
+          "barcode": "000001",
+          "quantity": 5
+        },
+        {
+          "barcode": "000002",
+          "quantity": 2
+        },
+        {
+          "barcode": "000003",
+          "quantity": 1
+        }
+      ],
+      "description": "Đơn 57.500đ bị hủy kèm lý do thì doanh thu ngày không tính đơn này",
+      "discountVnd": 0,
+      "expected": {
+        "orderVisibleInHistory": true,
+        "revenueContributionVnd": 0,
+        "status": "cancelled"
+      },
+      "id": "cancel-excluded-from-revenue",
+      "payment": {
+        "cashReceivedVnd": 100000,
+        "method": "cash"
+      },
+      "thenCancel": {
+        "actorRole": "owner",
+        "reason": "Khách đổi ý"
+      }
+    },
+    {
+      "description": "Gửi lại cùng order_event hai lần: host chỉ ghi một đơn và ACK cả hai lần",
+      "expected": {
+        "acks": 2,
+        "ordersOnHost": 1
+      },
+      "id": "lan-replay-dedupe"
+    }
+  ],
+  "shop": {
+    "currency": "VND",
+    "name": "Tạp hóa Minh Anh",
+    "timezone": "Asia/Ho_Chi_Minh"
+  }
+}

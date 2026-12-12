@@ -1,0 +1,226 @@
+import SwiftUI
+
+/// S12 Danh sách đơn: phân trang, trạng thái đang gửi đơn (chờ ACK) cho staff.
+struct OrderListView: View {
+    @Environment(AppStore.self) private var store
+    @State private var orders: [Order] = []
+    @State private var pendingIds: Set<String> = []
+    @State private var isLoading = false
+    @State private var hasMore = true
+    private let pageSize = 30
+
+    var body: some View {
+        List {
+            if orders.isEmpty && !isLoading {
+                EmptyStateView(systemImage: "list.bullet.rectangle",
+                               title: "Chưa có đơn hàng",
+                               message: "Đơn đã lưu sẽ xuất hiện tại đây, kể cả khi không có Internet.")
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(orders) { order in
+                NavigationLink {
+                    OrderDetailView(orderId: order.id)
+                } label: {
+                    HStack(spacing: AppTheme.space12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Phiếu #\(order.receiptNumber)")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(AppTheme.palette.textPrimary)
+                            Text(TimeUtil.displayTime(ms: order.createdAtUtc,
+                                                      timezoneId: store.currentShop?.timezone ?? "Asia/Ho_Chi_Minh"))
+                                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        Spacer()
+                        if order.status == .cancelled {
+                            StatusBadge(text: "Đã hủy", systemImage: "xmark.circle.fill", color: AppTheme.palette.error)
+                        } else if pendingIds.contains(order.id) {
+                            StatusBadge(text: "Đang gửi đơn", systemImage: "arrow.up.circle.fill", color: AppTheme.palette.accentOrange)
+                        }
+                        MoneyText(vnd: order.totalVnd, font: .money(.headline))
+                    }
+                    .padding(.vertical, AppTheme.space4)
+                }
+                .onAppear {
+                    if order.id == orders.last?.id { loadMore() }
+                }
+            }
+            if isLoading {
+                HStack { Spacer(); ProgressView(); Spacer() }
+            }
+        }
+        .listStyle(.plain)
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle(store.isStaff ? "Đơn của tôi" : "Đơn hàng")
+        .refreshable { reload() }
+        .onAppear { reload() }
+    }
+
+    private func reload() {
+        orders = (try? store.orderHistory(limit: pageSize, offset: 0)) ?? []
+        pendingIds = store.pendingOrderIds()
+        hasMore = orders.count == pageSize
+        store.refreshDerived()
+    }
+
+    private func loadMore() {
+        guard hasMore, !isLoading else { return }
+        isLoading = true
+        let next = (try? store.orderHistory(limit: pageSize, offset: orders.count)) ?? []
+        orders.append(contentsOf: next)
+        hasMore = next.count == pageSize
+        isLoading = false
+    }
+}
+
+/// S13 Chi tiết đơn: mở lại phiếu, hủy kèm lý do (chỉ owner), in/chia sẻ từ phiếu.
+struct OrderDetailView: View {
+    @Environment(AppStore.self) private var store
+    var orderId: String
+    @State private var receipt: Receipt?
+    @State private var showCancel = false
+    @State private var cancelReason = ""
+    @State private var errorText: String?
+    @State private var showBill = false
+
+    var body: some View {
+        Group {
+            if let receipt {
+                VStack(spacing: 0) {
+                    BillView(receipt: receipt)
+                        if receipt.order.status == .paid {
+                            if store.isStaff {
+                                Text("Nhân viên không hủy được đơn đã lưu. Hãy nhờ chủ quầy hủy nếu cần.")
+                                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                            } else {
+                                Button(role: .destructive) {
+                                    showCancel = true
+                                } label: {
+                                    Label("Hủy đơn này", systemImage: "xmark.circle.fill")
+                                        .frame(maxWidth: .infinity, minHeight: AppTheme.minTouch)
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        if let errorText {
+                            ErrorBanner(message: errorText)
+                                .padding(.horizontal, AppTheme.space16)
+                        }
+                    }
+                    .padding(.bottom, AppTheme.space16)
+            } else {
+                ProgressView("Đang tải đơn…")
+            }
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Chi tiết đơn")
+        .onAppear { load() }
+        .alert("Hủy đơn kèm lý do", isPresented: $showCancel) {
+            TextField("Lý do hủy", text: $cancelReason)
+            Button("Hủy bỏ", role: .cancel) {}
+            Button("Xác nhận hủy", role: .destructive) {
+                cancel()
+            }
+        } message: {
+            Text("Đơn hủy vẫn giữ trong lịch sử nhưng không tính vào doanh thu.")
+        }
+    }
+
+    private func load() {
+        receipt = try? store.receipt(for: orderId)
+    }
+
+    private func cancel() {
+        do {
+            try store.cancelOrder(orderId: orderId, reason: cancelReason)
+            cancelReason = ""
+            load()
+        } catch let error as DomainError {
+            errorText = error.userMessage
+        } catch {
+            errorText = "Không hủy được đơn. Hãy thử lại."
+        }
+    }
+}
+
+/// S14 Doanh thu ngày theo timezone shop; doanh thu theo quầy là Pro.
+/// Nhân viên không vào được màn này từ UI (Home nhân viên không có lối tắt doanh thu).
+struct RevenueView: View {
+    @Environment(AppStore.self) private var store
+    @State private var selectedDate = Date()
+    @State private var revenue: StoreRepository.DayRevenue?
+    @State private var byDevice: [(deviceId: String, revenueVnd: Int64, orderCount: Int64)] = []
+    @State private var deviceNames: [String: String] = [:]
+
+    private var businessDate: String {
+        TimeUtil.businessDate(for: selectedDate, timezoneId: store.currentShop?.timezone ?? "Asia/Ho_Chi_Minh")
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: AppTheme.space16) {
+                DatePicker("Ngày", selection: $selectedDate, displayedComponents: .date)
+                    .frame(minHeight: AppTheme.minTouch)
+                    .onChange(of: selectedDate) { _, _ in load() }
+
+                VStack(alignment: .leading, spacing: AppTheme.space8) {
+                    Text("Doanh thu \(businessDate)").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                    MoneyText(vnd: revenue?.revenueVnd ?? 0, font: .moneyTotal())
+                    HStack(spacing: AppTheme.space16) {
+                        Label("\(revenue?.orderCount ?? 0) đơn đã thanh toán", systemImage: "checkmark.circle.fill")
+                        Label("\(revenue?.cancelledCount ?? 0) đơn hủy (không tính)", systemImage: "xmark.circle")
+                    }
+                    .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle()
+
+                VStack(alignment: .leading, spacing: AppTheme.space12) {
+                    HStack {
+                        Text("Doanh thu theo quầy").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+                        if !store.isPro {
+                            StatusBadge(text: "Pro", systemImage: "crown.fill", color: AppTheme.palette.accentOrange)
+                        }
+                    }
+                    if store.isPro {
+                        if byDevice.isEmpty {
+                            Text("Chưa có đơn nào trong ngày này.").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                        } else {
+                            ForEach(byDevice, id: \.deviceId) { row in
+                                HStack {
+                                    Text(deviceNames[row.deviceId] ?? (row.deviceId == store.deviceId ? "Quầy này" : "Quầy nhân viên"))
+                                        .font(.subheadline)
+                                    Spacer()
+                                    Text("\(row.orderCount) đơn").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                                    MoneyText(vnd: row.revenueVnd, font: .money(.headline))
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Gói Pro cho phép xem doanh thu tách theo từng quầy. Doanh thu tổng ở trên vẫn dùng miễn phí.")
+                            .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                        NavigationLink {
+                            ProView()
+                        } label: {
+                            Label("Xem gói Pro", systemImage: "crown.fill").font(.subheadline.weight(.semibold))
+                        }
+                        .frame(minHeight: AppTheme.minTouch)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardStyle()
+            }
+            .padding(AppTheme.space16)
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Doanh thu")
+        .onAppear { load() }
+    }
+
+    private func load() {
+        guard let shop = store.currentShop else { return }
+        revenue = try? store.repo.dayRevenue(shopId: shop.id, businessDate: businessDate)
+        byDevice = (try? store.repo.revenueByDevice(shopId: shop.id, businessDate: businessDate)) ?? []
+        let devices = (try? store.repo.devices(shopId: shop.id)) ?? []
+        deviceNames = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.displayName) })
+    }
+}

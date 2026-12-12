@@ -1,187 +1,104 @@
 import SwiftUI
 
-public extension UIColor {
-    convenience init(hex: UInt32) {
-        self.init(
-            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
-            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
-            blue: CGFloat(hex & 0xFF) / 255.0,
-            alpha: 1.0
-        )
-    }
+/// Token màu theo vai trò — Aqua 2027 làm mặc định (đã chốt 12/12/2026, theo README
+/// repo GitHub và Figma "V7 / Semantic": primary #075D56, canvas #F3F8F6,
+/// dark canvas #111521, dark primary #7DDBD0). Bảng xanh dương 2027 của handoff mục 2
+/// được giữ làm phương án dự phòng `ThemePalette.handoffBlue2027`; đổi palette chỉ cần
+/// đặt lại `AppTheme.active`.
+public struct ThemePalette: Sendable {
+    public var appBackground: Color
+    public var surface: Color
+    public var textPrimary: Color
+    public var textSecondary: Color
+    public var primaryButton: Color
+    public var onPrimaryButton: Color
+    public var selectedText: Color
+    public var selectedBackground: Color
+    public var scanBackground: Color
+    public var accentOrange: Color
+    public var success: Color
+    public var error: Color
+    public var border: Color
+
+    /// Bảng handoff mục 2 (sáng/tối qua Color(light:dark:)).
+    public static let handoffBlue2027 = ThemePalette(
+        appBackground: Color(light: 0xF5F6F2, dark: 0x111521),
+        surface: Color(light: 0xFFFFFF, dark: 0x1B2030),
+        textPrimary: Color(light: 0x131A30, dark: 0xF5F6FB),
+        textSecondary: Color(light: 0x535C70, dark: 0xADB5CA),
+        primaryButton: Color(light: 0x2638BB, dark: 0x3449D0),
+        onPrimaryButton: .white,
+        selectedText: Color(light: 0x2638BB, dark: 0xAEB8FF),
+        selectedBackground: Color(light: 0xE9EDFF, dark: 0x293356),
+        scanBackground: Color(light: 0x172266, dark: 0x172266),
+        accentOrange: Color(light: 0xFFAC70, dark: 0xFFAC70),
+        success: Color(light: 0x176344, dark: 0x85D7AE),
+        error: Color(light: 0xA02D29, dark: 0xFFB4AB),
+        border: Color(light: 0xDCE0E8, dark: 0x343B50)
+    )
+
+    /// Aqua 2027 — token khớp DesignSystem/Theme.swift của M0 trên GitHub
+    /// (canvas/surface/ink/muted/line/primary/onPrimary/brandStrong/brandSoft).
+    /// selectedBackground dark dùng accent tối #244A43 của Figma V7 dark;
+    /// success/error dark dùng #5FD08A/#FF9B8F của Figma V7 dark cho đủ tương phản
+    /// (bản M0 dùng cùng giá trị sáng cho danger/warn/success/focus).
+    public static let aqua2027 = ThemePalette(
+        appBackground: Color(light: 0xF3F8F6, dark: 0x111521),
+        surface: Color(light: 0xFFFFFF, dark: 0x1B2030),
+        textPrimary: Color(light: 0x142F2B, dark: 0xF5F6FB),
+        textSecondary: Color(light: 0x496560, dark: 0xADB5CA),
+        primaryButton: Color(light: 0x075D56, dark: 0x7DDBD0),
+        onPrimaryButton: Color(light: 0xFFFFFF, dark: 0x142F2B),
+        selectedText: Color(light: 0x075D56, dark: 0x7DDBD0),
+        selectedBackground: Color(light: 0xD6F0E7, dark: 0x244A43),
+        scanBackground: Color(light: 0x06463F, dark: 0x06463F),
+        accentOrange: Color(light: 0xFFAC70, dark: 0xFFAC70),
+        success: Color(light: 0x175E4C, dark: 0x5FD08A),
+        error: Color(light: 0xC0392B, dark: 0xFF9B8F),
+        border: Color(light: 0xE1EBE7, dark: 0x343B50)
+    )
 }
 
-/// Aqua 2027 tokens (user decision 12/12/2026, per Figma screens).
-/// Light values from the Figma "V7 / Semantic" collection; dark values for
-/// canvas/surface/ink/muted/line/primary as decided. danger/warn/success/focus
-/// have no separate dark token in Figma, so the same value is used in both modes.
-public enum Aqua {
-    public static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        Color(UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light)
+public enum AppTheme {
+    /// Bảng màu đang dùng. Mặc định: Aqua 2027 (chốt 12/12/2026).
+    public static var active: ThemePalette = .aqua2027
+    public static var palette: ThemePalette { active }
+
+    // Khoảng cách 4/8/12/16/24/32, bán kính 12–20 (handoff mục 2).
+    public static let space4: CGFloat = 4
+    public static let space8: CGFloat = 8
+    public static let space12: CGFloat = 12
+    public static let space16: CGFloat = 16
+    public static let space24: CGFloat = 24
+    public static let space32: CGFloat = 32
+    public static let radiusCard: CGFloat = 16
+    public static let radiusButton: CGFloat = 14
+    public static let minTouch: CGFloat = 44
+}
+
+extension Color {
+    init(light: UInt32, dark: UInt32) {
+        self.init(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(rgb: dark) : UIColor(rgb: light)
         })
     }
-
-    public static let canvas = adaptive(light: 0xF3F8F6, dark: 0x111521)
-    public static let surface = adaptive(light: 0xFFFFFF, dark: 0x1B2030)
-    public static let ink = adaptive(light: 0x142F2B, dark: 0xF5F6FB)
-    public static let muted = adaptive(light: 0x496560, dark: 0xADB5CA)
-    public static let line = adaptive(light: 0xE1EBE7, dark: 0x343B50)
-    public static let primary = adaptive(light: 0x075D56, dark: 0x7DDBD0)
-    public static let onPrimary = adaptive(light: 0xFFFFFF, dark: 0x142F2B)
-    public static let brandStrong = adaptive(light: 0x06463F, dark: 0x06463F)
-    public static let brandSoft = adaptive(light: 0xD6F0E7, dark: 0xD6F0E7)
-    public static let danger = adaptive(light: 0xC0392B, dark: 0xC0392B)
-    public static let warn = adaptive(light: 0x925400, dark: 0x925400)
-    public static let success = adaptive(light: 0x175E4C, dark: 0x175E4C)
-    public static let focus = adaptive(light: 0x5AC8B8, dark: 0x5AC8B8)
 }
 
-/// Spacing / radius / touch metrics (Figma: 4/8/12/16/24/32, radius 12/16, CTA 56, touch 44).
-public enum Space {
-    public static let s4: CGFloat = 4
-    public static let s8: CGFloat = 8
-    public static let s12: CGFloat = 12
-    public static let s16: CGFloat = 16
-    public static let s24: CGFloat = 24
-    public static let s32: CGFloat = 32
-    public static let radius: CGFloat = 16
-    public static let ctaHeight: CGFloat = 56
-    public static let touch: CGFloat = 44
-}
-
-/// VND formatting: "57.500 đ" (grouping ".", tabular digits via .monospacedDigit() at call site).
-public enum VND {
-    private static let formatter: NumberFormatter = {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = "."
-        formatter.decimalSeparator = ","
-        formatter.groupingSize = 3
-        formatter.maximumFractionDigits = 0
-        formatter.minimumFractionDigits = 0
-        return formatter
-    }()
-
-    public static func format(_ value: Int64) -> String {
-        let digits = formatter.string(from: NSNumber(value: value)) ?? "\(value)"
-        return "\(digits) đ"
-    }
-
-    /// Parses a user-typed amount (keeps digits only; ignores ".", ",", spaces, "đ").
-    public static func parse(_ text: String) -> Int64? {
-        let digits = text.filter(\.isNumber)
-        guard !digits.isEmpty else { return nil }
-        return Int64(digits)
+extension UIColor {
+    convenience init(rgb: UInt32) {
+        self.init(red: CGFloat((rgb >> 16) & 0xFF) / 255,
+                  green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                  blue: CGFloat(rgb & 0xFF) / 255,
+                  alpha: 1)
     }
 }
 
-/// Money text with tabular figures.
-public struct MoneyText: View {
-    public let value: Int64
-    public let font: Font
-
-    public init(_ value: Int64, font: Font = .body) {
-        self.value = value
-        self.font = font
+extension Font {
+    /// Số tiền dùng chữ số có độ rộng đều.
+    static func money(_ style: Font.TextStyle = .body) -> Font {
+        .system(style).monospacedDigit()
     }
-
-    public var body: some View {
-        Text(VND.format(value))
-            .font(font.monospacedDigit())
-    }
-}
-
-public struct PrimaryButtonStyle: ButtonStyle {
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(Aqua.onPrimary)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: Space.ctaHeight)
-            .background(Aqua.primary)
-            .clipShape(RoundedRectangle(cornerRadius: Space.radius))
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-    }
-}
-
-public struct OutlineButtonStyle: ButtonStyle {
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.headline)
-            .foregroundStyle(Aqua.ink)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: Space.ctaHeight)
-            .background(Aqua.surface)
-            .clipShape(RoundedRectangle(cornerRadius: Space.radius))
-            .overlay(RoundedRectangle(cornerRadius: Space.radius).stroke(Aqua.line, lineWidth: 1))
-            .opacity(configuration.isPressed ? 0.85 : 1.0)
-    }
-}
-
-/// − / qty / + stepper (44pt touch targets).
-public struct QtyStepper: View {
-    public let quantity: Int
-    public let canDecrease: Bool
-    public let onDecrease: () -> Void
-    public let onIncrease: () -> Void
-
-    public init(quantity: Int, canDecrease: Bool = true, onDecrease: @escaping () -> Void, onIncrease: @escaping () -> Void) {
-        self.quantity = quantity
-        self.canDecrease = canDecrease
-        self.onDecrease = onDecrease
-        self.onIncrease = onIncrease
-    }
-
-    public var body: some View {
-        HStack(spacing: 0) {
-            Button(action: onDecrease) {
-                Image(systemName: "minus")
-                    .frame(width: Space.touch, height: Space.touch)
-                    .contentShape(Rectangle())
-            }
-            .disabled(!canDecrease)
-            Text("\(quantity)")
-                .font(.body.monospacedDigit())
-                .frame(minWidth: 32)
-            Button(action: onIncrease) {
-                Image(systemName: "plus")
-                    .frame(width: Space.touch, height: Space.touch)
-                    .contentShape(Rectangle())
-            }
-        }
-        .foregroundStyle(Aqua.ink)
-        .background(Aqua.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Aqua.line, lineWidth: 1))
-    }
-}
-
-public struct SearchField: View {
-    @Binding public var text: String
-    public let placeholder: String
-
-    public init(_ placeholder: String, text: Binding<String>) {
-        self.placeholder = placeholder
-        self._text = text
-    }
-
-    public var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Aqua.muted)
-            TextField(placeholder, text: $text)
-                .textInputAutocapitalization(.never)
-                .disableAutocorrection(true)
-            if !text.isEmpty {
-                Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Aqua.muted)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: Space.touch)
-        .background(Aqua.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Aqua.line, lineWidth: 1))
+    static func moneyTotal() -> Font {
+        Font.system(.title).weight(.bold).monospacedDigit()
     }
 }

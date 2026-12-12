@@ -1,0 +1,284 @@
+import SwiftUI
+
+/// Component dùng chung: nút chính (mỗi màn một nút chính rõ), trường nhập, dòng sản phẩm,
+/// thanh tổng tiền, stepper số lượng, trạng thái. Vùng chạm tối thiểu 44pt.
+struct PrimaryButton: View {
+    var title: String
+    var systemImage: String? = nil
+    var isLoading: Bool = false
+    var isEnabled: Bool = true
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: AppTheme.space8) {
+                if isLoading {
+                    ProgressView().tint(AppTheme.palette.onPrimaryButton)
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                }
+                Text(title).font(.headline)
+            }
+            .frame(maxWidth: .infinity, minHeight: AppTheme.minTouch)
+            .foregroundStyle(AppTheme.palette.onPrimaryButton)
+            .background(isEnabled ? AppTheme.palette.primaryButton : AppTheme.palette.primaryButton.opacity(0.4))
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+        }
+        .disabled(!isEnabled || isLoading)
+        .accessibilityLabel(title)
+    }
+}
+
+struct SecondaryButton: View {
+    var title: String
+    var systemImage: String? = nil
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: AppTheme.space8) {
+                if let systemImage { Image(systemName: systemImage) }
+                Text(title).font(.headline)
+            }
+            .frame(maxWidth: .infinity, minHeight: AppTheme.minTouch)
+            .foregroundStyle(AppTheme.palette.selectedText)
+            .background(AppTheme.palette.selectedBackground)
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+        }
+        .accessibilityLabel(title)
+    }
+}
+
+struct MoneyText: View {
+    var vnd: Int64
+    var font: Font = .money()
+    var color: Color = AppTheme.palette.textPrimary
+    var body: some View {
+        Text(Money.format(vnd)).font(font).foregroundStyle(color)
+    }
+}
+
+/// Stepper +/- số lượng, vùng chạm 44pt.
+struct QuantityStepper: View {
+    var quantity: Int64
+    var onChange: (Int64) -> Void
+
+    var body: some View {
+        HStack(spacing: AppTheme.space8) {
+            Button {
+                onChange(quantity - 1)
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .font(.title2)
+                    .frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+            }
+            .accessibilityLabel("Giảm số lượng")
+            Text("\(quantity)")
+                .font(.money(.headline))
+                .frame(minWidth: 32)
+                .accessibilityLabel("Số lượng \(quantity)")
+            Button {
+                onChange(quantity + 1)
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title2)
+                    .frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+            }
+            .accessibilityLabel("Tăng số lượng")
+        }
+        .foregroundStyle(AppTheme.palette.primaryButton)
+    }
+}
+
+struct StatusBadge: View {
+    var text: String
+    var systemImage: String
+    var color: Color
+
+    var body: some View {
+        Label(text, systemImage: systemImage)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, AppTheme.space8)
+            .padding(.vertical, AppTheme.space4)
+            .foregroundStyle(color)
+            .background(color.opacity(0.12))
+            .clipShape(Capsule())
+            .accessibilityLabel(text)
+    }
+}
+
+/// Dòng sản phẩm trong danh mục/bán hàng: giá và số lượng nhìn trước mô tả phụ.
+struct ProductRow: View {
+    var item: ProductWithBarcode
+    var quantityInCart: Int64 = 0
+    var onTap: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: AppTheme.space12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.product.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                    .lineLimit(2)
+                if let barcode = item.barcode {
+                    Text(barcode)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(AppTheme.palette.textSecondary)
+                }
+                if item.product.isHidden {
+                    StatusBadge(text: "Đã ẩn", systemImage: "eye.slash", color: AppTheme.palette.textSecondary)
+                }
+            }
+            Spacer()
+            if quantityInCart > 0 {
+                StatusBadge(text: "×\(quantityInCart)", systemImage: "cart.fill", color: AppTheme.palette.selectedText)
+            }
+            MoneyText(vnd: item.product.priceVnd, font: .money(.headline))
+        }
+        .padding(.vertical, AppTheme.space8)
+        .contentShape(Rectangle())
+        .modifier(TapIfNeeded(action: onTap))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.product.name), \(Money.format(item.product.priceVnd))")
+    }
+}
+
+/// Chỉ gắn tap gesture khi có hành động, tránh chặn NavigationLink bao ngoài.
+private struct TapIfNeeded: ViewModifier {
+    var action: (() -> Void)?
+    func body(content: Content) -> some View {
+        if let action {
+            content.onTapGesture(perform: action)
+        } else {
+            content
+        }
+    }
+}
+
+/// Thanh tổng tiền cố định trong vùng an toàn (compact).
+struct CartTotalBar: View {
+    var itemCount: Int64
+    var subtotalVnd: Int64
+    var buttonTitle: String
+    var action: () -> Void
+
+    var body: some View {
+        HStack(spacing: AppTheme.space12) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(itemCount) món").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                MoneyText(vnd: subtotalVnd, font: .money(.title3))
+            }
+            Spacer()
+            Button(action: action) {
+                Text(buttonTitle)
+                    .font(.headline)
+                    .padding(.horizontal, AppTheme.space24)
+                    .frame(minHeight: AppTheme.minTouch)
+                    .foregroundStyle(AppTheme.palette.onPrimaryButton)
+                    .background(AppTheme.palette.primaryButton)
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+            }
+            .accessibilityLabel("\(buttonTitle), tổng \(Money.format(subtotalVnd))")
+        }
+        .padding(AppTheme.space12)
+        .background(AppTheme.palette.surface)
+        .overlay(alignment: .top) { Divider().overlay(AppTheme.palette.border) }
+    }
+}
+
+struct EmptyStateView: View {
+    var systemImage: String
+    var title: String
+    var message: String
+    var buttonTitle: String? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        VStack(spacing: AppTheme.space12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 44))
+                .foregroundStyle(AppTheme.palette.textSecondary)
+            Text(title).font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.palette.textSecondary)
+                .multilineTextAlignment(.center)
+            if let buttonTitle, let action {
+                PrimaryButton(title: buttonTitle, action: action)
+                    .padding(.top, AppTheme.space8)
+            }
+        }
+        .padding(AppTheme.space24)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+struct ErrorBanner: View {
+    var message: String
+    var retryTitle: String? = nil
+    var retry: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AppTheme.space8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(AppTheme.palette.error)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.palette.textPrimary)
+            Spacer()
+            if let retryTitle, let retry {
+                Button(retryTitle, action: retry).font(.subheadline.weight(.semibold))
+            }
+        }
+        .padding(AppTheme.space12)
+        .background(AppTheme.palette.error.opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusCard))
+        .accessibilityLabel("Lỗi: \(message)")
+    }
+}
+
+/// Trường nhập tiền VND: hiển thị định dạng, trả Int64.
+struct MoneyField: View {
+    var title: String
+    @Binding var vnd: Int64
+    var errorText: String? = nil
+    @State private var text: String = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.space4) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
+            TextField("0", text: $text)
+                .keyboardType(.numberPad)
+                .font(.money(.title3))
+                .padding(AppTheme.space12)
+                .frame(minHeight: AppTheme.minTouch)
+                .background(AppTheme.palette.surface)
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                .overlay(RoundedRectangle(cornerRadius: AppTheme.radiusButton)
+                    .stroke(errorText == nil ? AppTheme.palette.border : AppTheme.palette.error))
+                .focused($focused)
+                .onChange(of: text) { _, newValue in
+                    vnd = Money.parse(newValue) ?? 0
+                }
+                .onChange(of: focused) { _, isFocused in
+                    if !isFocused { text = vnd == 0 ? "" : Money.format(vnd).replacingOccurrences(of: " đ", with: "") }
+                }
+                .accessibilityLabel(title)
+            if let errorText {
+                Text(errorText).font(.caption).foregroundStyle(AppTheme.palette.error)
+            }
+        }
+        .onAppear { text = vnd == 0 ? "" : Money.format(vnd).replacingOccurrences(of: " đ", with: "") }
+    }
+}
+
+extension View {
+    func cardStyle() -> some View {
+        self
+            .padding(AppTheme.space16)
+            .background(AppTheme.palette.surface)
+            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusCard))
+            .overlay(RoundedRectangle(cornerRadius: AppTheme.radiusCard).stroke(AppTheme.palette.border))
+    }
+}
