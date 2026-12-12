@@ -1,0 +1,41 @@
+# QuayTapHoa iOS CI — build + unit tests on iPhone simulator.
+# Runner default Xcode (no pinned version). XcodeGen regenerates the project.
+name: iOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Pick an available iPhone simulator
+        id: sim
+        run: |
+          SIM_NAME=$(xcrun simctl list -j devices available | python3 -c "import json,sys; data=json.load(sys.stdin); names=[d['name'] for devs in data['devices'].values() for d in devs if d.get('isAvailable') and d['name'].startswith('iPhone')]; print(names[0] if names else '')")
+          if [ -z "$SIM_NAME" ]; then echo "No iPhone simulator found"; exit 1; fi
+          echo "Using simulator: $SIM_NAME"
+          echo "name=$SIM_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test
+        run: |
+          xcodebuild test \
+            -project QuayTapHoa.xcodeproj \
+            -scheme QuayTapHoa \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO

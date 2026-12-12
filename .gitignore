@@ -1,0 +1,11 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+QuayTapHoa.xcodeproj/
+# SwiftPM
+.swiftpm/
+# macOS
+.DS_Store

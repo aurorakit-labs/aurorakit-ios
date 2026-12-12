@@ -1,0 +1,60 @@
+# QuayTapHoa iOS — XcodeGen project (M0).
+# Generate with: brew install xcodegen && xcodegen generate
+# The generated QuayTapHoa.xcodeproj is NOT tracked; CI regenerates it.
+name: QuayTapHoa
+options:
+  bundleIdPrefix: com.quaytaphoa
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    from: "7.0.0"
+targets:
+  QuayTapHoa:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: QuayTapHoa
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quaytaphoa.app
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: QuayTapHoa/Resources/Info.plist
+        PRODUCT_NAME: QuayTapHoa
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - package: GRDB
+        product: GRDB
+  QuayTapHoaTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: QuayTapHoaTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.quaytaphoa.app.tests
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - target: QuayTapHoa
+      - package: GRDB
+        product: GRDB
+schemes:
+  QuayTapHoa:
+    build:
+      targets:
+        QuayTapHoa: all
+        QuayTapHoaTests: [test]
+    test:
+      targets:
+        - QuayTapHoaTests
+    run:
+      config: Debug
