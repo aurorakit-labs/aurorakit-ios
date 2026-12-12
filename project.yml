@@ -31,6 +31,9 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         PRODUCT_NAME: QuayTapHoa
         CODE_SIGN_STYLE: Automatic
+        # Team ID lấy từ biến môi trường khi chạy xcodegen, xem docs/signing.md.
+        # Chạy: QTH_DEVELOPMENT_TEAM=<Team ID> xcodegen generate
+        DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
     dependencies:
       - package: GRDB
         product: GRDB
@@ -54,6 +57,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: QuayTapHoaWidget/QuayTapHoaWidget.entitlements
         PRODUCT_NAME: QuayTapHoaWidget
         CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
         SKIP_INSTALL: "YES"
   QuayTapHoaTests:
     type: bundle.unit-test
@@ -64,6 +68,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.tests
+        DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
         SWIFT_VERSION: "5.0"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         TARGETED_DEVICE_FAMILY: "1,2"

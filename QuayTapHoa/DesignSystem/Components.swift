@@ -2,6 +2,16 @@ import SwiftUI
 
 /// Component dùng chung: nút chính (mỗi màn một nút chính rõ), trường nhập, dòng sản phẩm,
 /// thanh tổng tiền, stepper số lượng, trạng thái. Vùng chạm tối thiểu 44pt.
+/// Hiệu ứng nhấn: thu nhỏ nhẹ + mờ đi khi chạm, để người dùng biết nút đã nhận chạm.
+struct PressEffectButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 struct PrimaryButton: View {
     var title: String
     var systemImage: String? = nil
@@ -23,7 +33,9 @@ struct PrimaryButton: View {
             .foregroundStyle(AppTheme.palette.onPrimaryButton)
             .background(isEnabled ? AppTheme.palette.primaryButton : AppTheme.palette.primaryButton.opacity(0.4))
             .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+            .contentShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
         }
+        .buttonStyle(PressEffectButtonStyle())
         .disabled(!isEnabled || isLoading)
         .accessibilityLabel(title)
     }
