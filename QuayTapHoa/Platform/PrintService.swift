@@ -152,8 +152,15 @@ enum ReceiptLayout {
             case .row(let left, let right, let style):
                 let font = metrics.font(style)
                 let rightWidth = (right as NSString).size(withAttributes: [.font: font]).width
-                let leftWidth = max(40, contentWidth - rightWidth - 12)
-                height += CGFloat(wrappedLines(left, font: font, maxWidth: leftWidth).count) * metrics.lineHeight(style)
+                if rightWidth + 12 + 90 > contentWidth {
+                    // Giá trị phải quá dài: xếp chồng, nhãn trước rồi giá trị xuống dòng căn phải.
+                    let count = wrappedLines(left, font: font, maxWidth: contentWidth).count
+                        + wrappedLines(right, font: font, maxWidth: contentWidth).count
+                    height += CGFloat(count) * metrics.lineHeight(style)
+                } else {
+                    let leftWidth = contentWidth - rightWidth - 12
+                    height += CGFloat(wrappedLines(left, font: font, maxWidth: leftWidth).count) * metrics.lineHeight(style)
+                }
             case .divider:
                 height += metrics.lineHeight(.body) * 0.75
             case .spacer(let value):
@@ -187,14 +194,27 @@ enum ReceiptLayout {
             case .row(let left, let right, let style):
                 let font = metrics.font(style)
                 let rightSize = (right as NSString).size(withAttributes: attrs(style))
-                let leftWidth = max(40, contentWidth - rightSize.width - 12)
-                let lines = wrappedLines(left, font: font, maxWidth: leftWidth)
-                for line in lines {
-                    (line as NSString).draw(at: CGPoint(x: metrics.padding, y: y), withAttributes: attrs(style))
-                    y += metrics.lineHeight(style)
+                if rightSize.width + 12 + 90 > contentWidth {
+                    // Giá trị phải quá dài: nhãn một phần, giá trị xuống dòng căn phải, không cắt mép.
+                    for line in wrappedLines(left, font: font, maxWidth: contentWidth) {
+                        (line as NSString).draw(at: CGPoint(x: metrics.padding, y: y), withAttributes: attrs(style))
+                        y += metrics.lineHeight(style)
+                    }
+                    for line in wrappedLines(right, font: font, maxWidth: contentWidth) {
+                        let size = (line as NSString).size(withAttributes: attrs(style))
+                        (line as NSString).draw(at: CGPoint(x: metrics.width - metrics.padding - size.width, y: y), withAttributes: attrs(style))
+                        y += metrics.lineHeight(style)
+                    }
+                } else {
+                    let leftWidth = contentWidth - rightSize.width - 12
+                    let lines = wrappedLines(left, font: font, maxWidth: leftWidth)
+                    for line in lines {
+                        (line as NSString).draw(at: CGPoint(x: metrics.padding, y: y), withAttributes: attrs(style))
+                        y += metrics.lineHeight(style)
+                    }
+                    let rightY = y - CGFloat(lines.count) * metrics.lineHeight(style)
+                    (right as NSString).draw(at: CGPoint(x: metrics.width - metrics.padding - rightSize.width, y: rightY), withAttributes: attrs(style))
                 }
-                let rightY = y - CGFloat(lines.count) * metrics.lineHeight(style)
-                (right as NSString).draw(at: CGPoint(x: metrics.width - metrics.padding - rightSize.width, y: rightY), withAttributes: attrs(style))
             case .divider:
                 let lineY = y + metrics.lineHeight(.body) * 0.35
                 UIColor.black.setStroke()
@@ -247,8 +267,13 @@ enum ReceiptTemplate {
             }
         }
         func row(_ left: String, _ right: String) -> [String] {
-            if right.count >= width { return wrap(left, width) + [right] }
-            let leftWidth = max(8, width - right.count - 1)
+            if right.count + 1 + 10 > width {
+                // Giá trị phải quá dài: nhãn một phần, giá trị xuống dòng căn phải.
+                return wrap(left, width) + wrap(right, width).map { line in
+                    String(repeating: " ", count: max(0, width - line.count)) + line
+                }
+            }
+            let leftWidth = width - right.count - 1
             var lines = wrap(left, leftWidth)
             if lines.isEmpty { lines = [""] }
             let last = lines.removeLast()
