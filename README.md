@@ -18,14 +18,14 @@ xcodebuild test -project QuayTapHoa.xcodeproj -scheme QuayTapHoa \
   -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO
 ```
 
-- Bundle ID: `com.quaytaphoa.app` (widget: `com.quaytaphoa.app.widget`, App Group `group.com.quaytaphoa.app`).
+- Bundle ID: `com.tuanld.quaytaphoa.app` (widget: `com.tuanld.quaytaphoa.app.widget`, App Group `group.com.tuanld.quaytaphoa.app`).
 - Dependency: GRDB.swift qua Swift Package Manager (`from: "7.0.0"` trong `project.yml`).
   Nâng từ 6.24.0 lên 7.0.0 khi hợp nhất với M0: rà soát cho thấy code chỉ dùng API lõi ổn định của GRDB
   (`DatabaseQueue`, `Configuration.foreignKeysEnabled`, `DatabaseMigrator.registerMigration`,
   table builder, `FetchableRecord`/`PersistableRecord` insert/update/save, `fetchAll`/`fetchOne` SQL) —
   không dùng API đã bị loại bỏ ở GRDB 7. GRDB 7 cần toolchain Swift 6 (Xcode 16+).
 - StoreKit sandbox: scheme trong `project.yml` gắn `QuayTapHoa/Resources/QuayTapHoa.storekit`
-  (Pro `com.quaytaphoa.app.pro`, non-consumable) qua `storeKitConfiguration`.
+  (Pro `com.tuanld.quaytaphoa.app.pro`, non-consumable) qua `storeKitConfiguration`.
 - Kiểm tra tĩnh (chạy được trên Linux): `python3 tools/check_project.py` — kiểm tra `project.yml`,
   nguồn Swift, stub hợp nhất, symbol trùng, fixture.
 

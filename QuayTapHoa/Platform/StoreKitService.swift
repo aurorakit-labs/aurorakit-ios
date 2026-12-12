@@ -7,7 +7,7 @@ import Observation
 @MainActor
 @Observable
 final class StoreKitService {
-    static let proProductId = "com.quaytaphoa.app.pro"
+    static let proProductId = "com.tuanld.quaytaphoa.app.pro"
 
     // StoreKit.Product, không phải model Product của app (trùng tên).
     private(set) var product: StoreKit.Product?
