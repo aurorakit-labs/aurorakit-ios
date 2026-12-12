@@ -28,6 +28,8 @@ final class AppStore {
     var paymentAccount: PaymentAccountConfig?
     var errorMessage: String?
     var isReady = false
+    /// True khi không mở được DB trên đĩa và app phải chạy tạm bằng DB trong bộ nhớ (dữ liệu không được lưu).
+    var databaseFallbackToMemory = false
 
     // Luồng quét/giỏ
     var unknownCode: String?
@@ -71,7 +73,18 @@ final class AppStore {
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         let path = support.appendingPathComponent("quaytaphoa.sqlite").path
         self.databasePath = path
-        let database = (try? AppDatabase(path: path)) ?? (try! AppDatabase(inMemory: true))
+        let database: AppDatabase
+        do {
+            database = try AppDatabase(path: path)
+        } catch {
+            // Không nuốt lỗi mở DB: chạy tạm trong bộ nhớ nhưng phải báo rõ cho người dùng,
+            // vì dữ liệu tạo trong phiên này sẽ không được lưu xuống đĩa.
+            #if DEBUG
+            print("QuayTapHoa: không mở được DB tại \(path): \(error)")
+            #endif
+            database = try! AppDatabase(inMemory: true)
+            self.databaseFallbackToMemory = true
+        }
         let repo = StoreRepository(db: database)
         self.repo = repo
         self.storeKit = StoreKitService(repo: repo)
@@ -93,6 +106,9 @@ final class AppStore {
             selectShop(first)
         }
         isReady = true
+        if databaseFallbackToMemory {
+            errorMessage = "Không mở được dữ liệu đã lưu trên máy nên app đang chạy tạm và sẽ không lưu thay đổi. Hãy chụp màn hình này gửi hỗ trợ, đừng xóa app."
+        }
     }
 
     func reloadShops() {

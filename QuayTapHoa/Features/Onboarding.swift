@@ -55,9 +55,26 @@ struct CreateShopView: View {
     @State private var name = ""
     @State private var useDemoData = false
     @State private var errorText: String?
+    @State private var showPro = false
+
+    /// Bản miễn phí dùng 1 cửa hàng; thêm cửa hàng thứ hai cần Pro (domain-v1).
+    private var proLimitReached: Bool { !store.shops.isEmpty && !store.isPro }
 
     var body: some View {
         Form {
+            if proLimitReached {
+                Section {
+                    Label("Bạn đang dùng bản miễn phí với 1 cửa hàng. Thêm cửa hàng nữa cần gói Pro Lifetime.",
+                          systemImage: "lock.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.palette.textPrimary)
+                    SecondaryButton(title: "Xem gói Pro", systemImage: "crown.fill") {
+                        showPro = true
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
             Section("Tên cửa hàng") {
                 TextField("Ví dụ: Tạp hóa Minh Anh", text: $name)
                     .frame(minHeight: AppTheme.minTouch)
@@ -74,13 +91,17 @@ struct CreateShopView: View {
             }
             Section {
                 PrimaryButton(title: "Tạo cửa hàng", systemImage: "checkmark.circle.fill",
-                              isEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
+                              isEnabled: !name.trimmingCharacters(in: .whitespaces).isEmpty && !proLimitReached) {
                     do {
                         try store.createShop(name: name, useDemoData: useDemoData)
                     } catch let error as DomainError {
                         errorText = error.userMessage
                     } catch {
+                        #if DEBUG
+                        errorText = "Không tạo được cửa hàng: \(error.localizedDescription)"
+                        #else
                         errorText = "Không tạo được cửa hàng. Hãy thử lại."
+                        #endif
                     }
                 }
                 .listRowInsets(EdgeInsets())
@@ -90,5 +111,8 @@ struct CreateShopView: View {
         .dismissKeyboardOnTap()
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Tạo cửa hàng")
+        .sheet(isPresented: $showPro) {
+            NavigationStack { ProView() }
+        }
     }
 }
