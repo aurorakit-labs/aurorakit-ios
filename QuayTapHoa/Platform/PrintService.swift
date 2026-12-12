@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import CoreBluetooth
+import Network
 
 /// Pipeline in: Receipt → Template → PrintService → Driver → Transport (domain-v1 mục 9).
 /// Lưu đơn trước khi tạo print job; mỗi lần in lại cùng orderId, job mới.
@@ -8,69 +9,302 @@ import CoreBluetooth
 
 // MARK: - Template: Receipt → dữ liệu ESC/POS
 
-enum ReceiptTemplate {
-    /// Dòng văn bản phiếu theo khổ giấy (58mm ≈ 32 ký tự, 80mm ≈ 48 ký tự ở font A).
-    static func textLines(receipt: Receipt, paperWidthMm: Int64) -> [String] {
-        let width = paperWidthMm >= 80 ? 48 : 32
-        func centered(_ text: String) -> String {
-            let trimmed = String(text.prefix(width))
-            let pad = max(0, (width - trimmed.count) / 2)
-            return String(repeating: " ", count: pad) + trimmed
+enum ReceiptTextStyle {
+    case title, heading, body, bold, small
+}
+
+enum ReceiptLayoutBlock {
+    case center(String, ReceiptTextStyle)
+    case row(String, String, ReceiptTextStyle)
+    case wrapped(String, ReceiptTextStyle)
+    case divider
+    case spacer(CGFloat)
+    case qr(String)
+}
+
+struct ReceiptLayoutMetrics {
+    var width: CGFloat
+    var padding: CGFloat
+    var titleSize: CGFloat
+    var headingSize: CGFloat
+    var bodySize: CGFloat
+    var smallSize: CGFloat
+    var qrSize: CGFloat
+
+    func font(_ style: ReceiptTextStyle) -> UIFont {
+        switch style {
+        case .title: return UIFont.systemFont(ofSize: titleSize, weight: .bold)
+        case .heading: return UIFont.systemFont(ofSize: headingSize, weight: .semibold)
+        case .body: return UIFont.systemFont(ofSize: bodySize, weight: .regular)
+        case .bold: return UIFont.systemFont(ofSize: bodySize, weight: .bold)
+        case .small: return UIFont.systemFont(ofSize: smallSize, weight: .regular)
         }
-        func row(_ left: String, _ right: String) -> String {
-            let space = max(1, width - left.count - right.count)
-            return left + String(repeating: " ", count: space) + right
+    }
+
+    func lineHeight(_ style: ReceiptTextStyle) -> CGFloat {
+        font(style).lineHeight * 1.18
+    }
+}
+
+enum ReceiptLayout {
+    static func blocks(receipt: Receipt) -> [ReceiptLayoutBlock] {
+        var blocks: [ReceiptLayoutBlock] = []
+        blocks.append(.center(receipt.shopName, .title))
+        if let address = receipt.shopAddress, !address.isEmpty {
+            blocks.append(.center(address, .small))
         }
-        var lines: [String] = []
-        lines.append(centered(receipt.shopName))
-        lines.append(centered("Phiếu bán hàng #\(receipt.order.receiptNumber)"))
-        lines.append(centered(TimeUtil.displayTime(ms: receipt.order.createdAtUtc, timezoneId: receipt.shopTimezone)))
-        lines.append(String(repeating: "-", count: width))
+        if let phone = receipt.shopPhone, !phone.isEmpty {
+            blocks.append(.center("Điện thoại: \(phone)", .small))
+        }
+        blocks.append(.center(receipt.isPaymentSlip ? "PHIẾU THANH TOÁN VIETQR" : "PHIẾU BÁN HÀNG", .heading))
+        blocks.append(.row("Mã đơn", receipt.order.displayOrderCode, .bold))
+        blocks.append(.row("Thời gian", TimeUtil.displayTime(ms: receipt.order.createdAtUtc, timezoneId: receipt.shopTimezone), .body))
+        blocks.append(.row("Quầy", receipt.counterName ?? receipt.order.counterCode, .body))
+        blocks.append(.row("Trạng thái", receipt.statusText, .body))
+        blocks.append(.row("Khách hàng", receipt.order.customerName ?? "Khách lẻ", .body))
+        if let phone = receipt.order.customerPhone, !phone.isEmpty {
+            blocks.append(.row("SĐT khách", phone, .body))
+        }
+        if let note = receipt.order.customerNote, !note.isEmpty {
+            blocks.append(.wrapped("Ghi chú: \(note)", .body))
+        }
+        blocks.append(.divider)
         for line in receipt.lines {
-            lines.append(String(line.productNameSnapshot.prefix(width)))
-            lines.append(row("  \(Money.format(line.unitPriceVnd)) x\(line.quantity)", Money.format(line.lineTotalVnd)))
+            blocks.append(.wrapped(line.productNameSnapshot, .bold))
+            if let barcode = line.barcodeSnapshot, !barcode.isEmpty {
+                blocks.append(.wrapped("Mã: \(barcode)", .small))
+            }
+            blocks.append(.row("\(Money.format(line.unitPriceVnd)) × \(line.quantity)", Money.format(line.lineTotalVnd), .body))
         }
-        lines.append(String(repeating: "-", count: width))
-        lines.append(row("Tạm tính", Money.format(receipt.order.subtotalVnd)))
+        blocks.append(.divider)
+        blocks.append(.row("Tạm tính", Money.format(receipt.order.subtotalVnd), .body))
         if receipt.order.discountVnd > 0 {
-            lines.append(row("Giảm giá", "-" + Money.format(receipt.order.discountVnd)))
+            blocks.append(.row("Giảm giá", "-" + Money.format(receipt.order.discountVnd), .body))
         }
-        lines.append(row("TỔNG CỘNG", Money.format(receipt.order.totalVnd)))
+        blocks.append(.row("TỔNG CỘNG", Money.format(receipt.order.totalVnd), .bold))
         switch receipt.order.paymentMethod {
         case .cash:
-            if let cash = receipt.order.cashReceivedVnd { lines.append(row("Khách đưa", Money.format(cash))) }
-            if let change = receipt.order.changeVnd { lines.append(row("Tiền thừa", Money.format(change))) }
-        case .transfer:
-            lines.append("Thanh toán: Chuyển khoản")
+            blocks.append(.row("Thanh toán", "Tiền mặt", .body))
+            if let cash = receipt.order.cashReceivedVnd { blocks.append(.row("Khách đưa", Money.format(cash), .body)) }
+            if let change = receipt.order.changeVnd { blocks.append(.row("Tiền thừa", Money.format(change), .body)) }
+        case .transfer, .vietqr:
+            blocks.append(.row("Thanh toán", receipt.order.paymentMethod.displayName, .body))
+            if let bank = receipt.order.paymentBankName, !bank.isEmpty { blocks.append(.row("Ngân hàng nhận", bank, .body)) }
+            if let accountName = receipt.order.paymentAccountName, !accountName.isEmpty { blocks.append(.row("Chủ tài khoản", accountName, .body)) }
+            if let last4 = receipt.order.paymentAccountLast4, !last4.isEmpty { blocks.append(.row("Tài khoản nhận", "••••\(last4)", .body)) }
+            blocks.append(.wrapped("Nội dung chuyển khoản: \(receipt.order.paymentReference ?? receipt.order.displayOrderCode)", .body))
+            if let payload = receipt.order.vietQrPayload, !payload.isEmpty {
+                blocks.append(.qr(payload))
+                blocks.append(.center(receipt.isPaymentSlip ? "Quét VietQR để thanh toán" : "VietQR của đơn này", .small))
+                blocks.append(.center("Số tiền: \(Money.format(receipt.order.totalVnd))", .small))
+            }
         }
         if let cancellation = receipt.cancellation {
-            lines.append("ĐÃ HỦY: \(cancellation.reason)")
+            blocks.append(.wrapped("ĐÃ HỦY: \(cancellation.reason)", .bold))
         }
-        lines.append(String(repeating: "-", count: width))
-        lines.append(centered("Cảm ơn quý khách!"))
-        lines.append(centered("Phiếu bán hàng — không phải hóa đơn điện tử thuế"))
+        blocks.append(.divider)
+        blocks.append(.center("Cảm ơn quý khách!", .body))
+        blocks.append(.center("Phiếu bán hàng — không phải hóa đơn điện tử thuế.", .small))
+        blocks.append(.center("Mã đối soát: \(receipt.order.displayOrderCode)", .small))
+        return blocks
+    }
+
+    static func wrappedLines(_ text: String, font: UIFont, maxWidth: CGFloat) -> [String] {
+        let attrs: [NSAttributedString.Key: Any] = [.font: font]
+        func width(_ value: String) -> CGFloat { (value as NSString).size(withAttributes: attrs).width }
+        var lines: [String] = []
+        for paragraph in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            var current = ""
+            for rawWord in paragraph.split(separator: " ") {
+                var word = String(rawWord)
+                while width(word) > maxWidth, word.count > 1 {
+                    var prefix = ""
+                    for character in word {
+                        if width(prefix + String(character)) > maxWidth { break }
+                        prefix.append(character)
+                    }
+                    if prefix.isEmpty { prefix = String(word.prefix(1)) }
+                    if !current.isEmpty { lines.append(current); current = "" }
+                    lines.append(prefix)
+                    word = String(word.dropFirst(prefix.count))
+                }
+                if current.isEmpty {
+                    current = word
+                } else if width(current + " " + word) <= maxWidth {
+                    current += " " + word
+                } else {
+                    lines.append(current)
+                    current = word
+                }
+            }
+            lines.append(current)
+        }
+        return lines.isEmpty ? [""] : lines
+    }
+
+    static func height(blocks: [ReceiptLayoutBlock], metrics: ReceiptLayoutMetrics) -> CGFloat {
+        var height: CGFloat = metrics.padding * 2
+        let contentWidth = metrics.width - metrics.padding * 2
+        for block in blocks {
+            switch block {
+            case .center(let text, let style), .wrapped(let text, let style):
+                height += CGFloat(wrappedLines(text, font: metrics.font(style), maxWidth: contentWidth).count) * metrics.lineHeight(style)
+            case .row(let left, let right, let style):
+                let font = metrics.font(style)
+                let rightWidth = (right as NSString).size(withAttributes: [.font: font]).width
+                let leftWidth = max(40, contentWidth - rightWidth - 12)
+                height += CGFloat(wrappedLines(left, font: font, maxWidth: leftWidth).count) * metrics.lineHeight(style)
+            case .divider:
+                height += metrics.lineHeight(.body) * 0.75
+            case .spacer(let value):
+                height += value
+            case .qr:
+                height += metrics.qrSize + metrics.lineHeight(.small)
+            }
+        }
+        return height
+    }
+
+    static func draw(blocks: [ReceiptLayoutBlock], metrics: ReceiptLayoutMetrics) {
+        let contentWidth = metrics.width - metrics.padding * 2
+        var y = metrics.padding
+        func attrs(_ style: ReceiptTextStyle) -> [NSAttributedString.Key: Any] {
+            [.font: metrics.font(style), .foregroundColor: UIColor.black]
+        }
+        for block in blocks {
+            switch block {
+            case .center(let text, let style):
+                for line in wrappedLines(text, font: metrics.font(style), maxWidth: contentWidth) {
+                    let size = (line as NSString).size(withAttributes: attrs(style))
+                    (line as NSString).draw(at: CGPoint(x: metrics.padding + max(0, (contentWidth - size.width) / 2), y: y), withAttributes: attrs(style))
+                    y += metrics.lineHeight(style)
+                }
+            case .wrapped(let text, let style):
+                for line in wrappedLines(text, font: metrics.font(style), maxWidth: contentWidth) {
+                    (line as NSString).draw(at: CGPoint(x: metrics.padding, y: y), withAttributes: attrs(style))
+                    y += metrics.lineHeight(style)
+                }
+            case .row(let left, let right, let style):
+                let font = metrics.font(style)
+                let rightSize = (right as NSString).size(withAttributes: attrs(style))
+                let leftWidth = max(40, contentWidth - rightSize.width - 12)
+                let lines = wrappedLines(left, font: font, maxWidth: leftWidth)
+                for line in lines {
+                    (line as NSString).draw(at: CGPoint(x: metrics.padding, y: y), withAttributes: attrs(style))
+                    y += metrics.lineHeight(style)
+                }
+                let rightY = y - CGFloat(lines.count) * metrics.lineHeight(style)
+                (right as NSString).draw(at: CGPoint(x: metrics.width - metrics.padding - rightSize.width, y: rightY), withAttributes: attrs(style))
+            case .divider:
+                let lineY = y + metrics.lineHeight(.body) * 0.35
+                UIColor.black.setStroke()
+                let path = UIBezierPath()
+                path.move(to: CGPoint(x: metrics.padding, y: lineY))
+                path.addLine(to: CGPoint(x: metrics.width - metrics.padding, y: lineY))
+                path.lineWidth = 1
+                path.stroke()
+                y += metrics.lineHeight(.body) * 0.75
+            case .spacer(let value):
+                y += value
+            case .qr(let payload):
+                if let qr = LabelRenderer.qrImage(code: payload, size: metrics.qrSize * 3) {
+                    let x = (metrics.width - metrics.qrSize) / 2
+                    qr.draw(in: CGRect(x: x, y: y, width: metrics.qrSize, height: metrics.qrSize))
+                }
+                y += metrics.qrSize + metrics.lineHeight(.small)
+            }
+        }
+    }
+}
+
+enum ReceiptTemplate {
+    /// Dòng văn bản cho máy in native: luôn xuống dòng theo độ rộng, không cắt tiền/mã đơn.
+    static func textLines(receipt: Receipt, paperWidthMm: Int64) -> [String] {
+        let width = paperWidthMm >= 80 ? 42 : 32
+        func wrap(_ text: String, _ maxWidth: Int) -> [String] {
+            var lines: [String] = []
+            for paragraph in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                var current = ""
+                for rawWord in paragraph.split(separator: " ") {
+                    var word = String(rawWord)
+                    while word.count > maxWidth {
+                        if !current.isEmpty { lines.append(current); current = "" }
+                        lines.append(String(word.prefix(maxWidth)))
+                        word = String(word.dropFirst(maxWidth))
+                    }
+                    if current.isEmpty { current = word }
+                    else if current.count + 1 + word.count <= maxWidth { current += " " + word }
+                    else { lines.append(current); current = word }
+                }
+                lines.append(current)
+            }
+            return lines
+        }
+        func centered(_ text: String) -> [String] {
+            wrap(text, width).map { line in
+                let pad = max(0, (width - line.count) / 2)
+                return String(repeating: " ", count: pad) + line
+            }
+        }
+        func row(_ left: String, _ right: String) -> [String] {
+            if right.count >= width { return wrap(left, width) + [right] }
+            let leftWidth = max(8, width - right.count - 1)
+            var lines = wrap(left, leftWidth)
+            if lines.isEmpty { lines = [""] }
+            let last = lines.removeLast()
+            let space = max(1, width - last.count - right.count)
+            lines.append(last + String(repeating: " ", count: space) + right)
+            return lines
+        }
+        var lines: [String] = []
+        for block in ReceiptLayout.blocks(receipt: receipt) {
+            switch block {
+            case .center(let text, _): lines.append(contentsOf: centered(text))
+            case .wrapped(let text, _): lines.append(contentsOf: wrap(text, width))
+            case .row(let left, let right, _): lines.append(contentsOf: row(left, right))
+            case .divider: lines.append(String(repeating: "-", count: width))
+            case .spacer: lines.append("")
+            case .qr:
+                lines.append(contentsOf: centered("[Mã VietQR in kèm]"))
+            }
+        }
         return lines
     }
 
-    /// Render phiếu thành bitmap đơn sắc (fallback tiếng Việt khi máy in không hỗ trợ dấu).
+    /// Bitmap nhiệt: đo chữ thật theo pixel nên số tiền và dòng cuối không bị cắt ở mép phải.
     static func bitmap(receipt: Receipt, paperWidthMm: Int64) -> UIImage {
-        let dotsPerLine: CGFloat = paperWidthMm >= 80 ? 576 : 384
-        let lines = textLines(receipt: receipt, paperWidthMm: paperWidthMm)
-        let fontSize: CGFloat = paperWidthMm >= 80 ? 24 : 22
-        let lineHeight: CGFloat = fontSize * 1.35
-        let height = CGFloat(lines.count) * lineHeight + 24
-        let size = CGSize(width: dotsPerLine, height: height)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { ctx in
+        let width: CGFloat = paperWidthMm >= 80 ? 576 : 384
+        let metrics = ReceiptLayoutMetrics(
+            width: width, padding: paperWidthMm >= 80 ? 18 : 14,
+            titleSize: paperWidthMm >= 80 ? 30 : 25,
+            headingSize: paperWidthMm >= 80 ? 26 : 22,
+            bodySize: paperWidthMm >= 80 ? 23 : 20,
+            smallSize: paperWidthMm >= 80 ? 19 : 17,
+            qrSize: paperWidthMm >= 80 ? 300 : 230
+        )
+        let blocks = ReceiptLayout.blocks(receipt: receipt)
+        let height = ReceiptLayout.height(blocks: blocks, metrics: metrics)
+        let size = CGSize(width: width, height: height)
+        return UIGraphicsImageRenderer(size: size).image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedSystemFont(ofSize: fontSize, weight: .regular),
-                .foregroundColor: UIColor.black,
-            ]
-            for (index, line) in lines.enumerated() {
-                (line as NSString).draw(at: CGPoint(x: 4, y: 12 + CGFloat(index) * lineHeight), withAttributes: attrs)
-            }
+            ReceiptLayout.draw(blocks: blocks, metrics: metrics)
+        }
+    }
+}
+
+enum ReceiptPDFRenderer {
+    static func pdfData(receipt: Receipt) -> Data {
+        let metrics = ReceiptLayoutMetrics(width: 420, padding: 28, titleSize: 21, headingSize: 16,
+                                           bodySize: 12.5, smallSize: 10.5, qrSize: 190)
+        let blocks = ReceiptLayout.blocks(receipt: receipt)
+        let height = max(320, ReceiptLayout.height(blocks: blocks, metrics: metrics))
+        let pageRect = CGRect(x: 0, y: 0, width: metrics.width, height: height)
+        return UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
+            ctx.beginPage()
+            UIColor.white.setFill()
+            ctx.fill(pageRect)
+            ReceiptLayout.draw(blocks: blocks, metrics: metrics)
         }
     }
 }
@@ -134,41 +368,66 @@ enum ESCPOSDriver {
         return out
     }
 
+    /// QR ESC/POS gốc (GS ( k), dùng cho chế độ chữ native; bitmap đã chứa QR trong ảnh.
+    static func qrData(payload: String) -> Data {
+        var out = Data()
+        out.append(contentsOf: [0x1B, 0x61, 0x01]) // căn giữa
+        out.append(contentsOf: [0x1D, 0x28, 0x6B, 0x04, 0x00, 0x31, 0x41, 0x32, 0x00]) // model 2
+        out.append(contentsOf: [0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x43, 0x08]) // cỡ module 8
+        out.append(contentsOf: [0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x45, 0x31]) // sửa lỗi M
+        let bytes = [UInt8](payload.utf8)
+        let storeLength = bytes.count + 3
+        out.append(contentsOf: [0x1D, 0x28, 0x6B, UInt8(storeLength & 0xFF), UInt8((storeLength >> 8) & 0xFF), 0x31, 0x50, 0x30])
+        out.append(contentsOf: bytes)
+        out.append(contentsOf: [0x1D, 0x28, 0x6B, 0x03, 0x00, 0x31, 0x51, 0x30]) // in QR
+        out.append(contentsOf: [0x1B, 0x61, 0x00]) // căn trái
+        out.append(contentsOf: [0x0A])
+        return out
+    }
+
     static func printData(receipt: Receipt, profile: PrinterProfile) -> Data {
         if profile.encodingFallback == "native" {
-            return textData(lines: ReceiptTemplate.textLines(receipt: receipt, paperWidthMm: profile.paperWidthMm))
+            var out = Data()
+            out.append(contentsOf: initialize)
+            for line in ReceiptTemplate.textLines(receipt: receipt, paperWidthMm: profile.paperWidthMm) {
+                if line.contains("[Mã VietQR in kèm]"), let payload = receipt.order.vietQrPayload {
+                    out.append(qrData(payload: payload))
+                } else {
+                    out.append(Data(line.utf8))
+                    out.append(contentsOf: [0x0A])
+                }
+            }
+            out.append(contentsOf: feedLines)
+            out.append(contentsOf: cutPaper)
+            return out
         }
         return rasterData(image: ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: profile.paperWidthMm))
     }
 
-    /// Phiếu in thử (S23).
+    /// Phiếu in thử (S23): dùng cùng layout phiếu thật, gồm mã đơn mẫu và QR kiểm tra.
     static func testData(shopName: String, profile: PrinterProfile) -> Data {
-        let lines = [
-            shopName,
-            "In thử máy in",
-            "Khổ giấy: \(profile.paperWidthMm)mm",
-            "Tiếng Việt: Mì Hảo Hảo, Coca-Cola, Oreo",
-            "57.500 đ — thừa 42.500 đ",
-            "--------------------------------",
-            "Nếu đọc được dòng này, máy in sẵn sàng.",
-        ]
-        if profile.encodingFallback == "native" {
-            return textData(lines: lines)
-        }
-        let width: CGFloat = profile.paperWidthMm >= 80 ? 576 : 384
-        let size = CGSize(width: width, height: CGFloat(lines.count) * 30 + 24)
-        let image = UIGraphicsImageRenderer(size: size).image { ctx in
-            UIColor.white.setFill()
-            ctx.fill(CGRect(origin: .zero, size: size))
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.monospacedSystemFont(ofSize: 22, weight: .regular),
-                .foregroundColor: UIColor.black,
-            ]
-            for (index, line) in lines.enumerated() {
-                (line as NSString).draw(at: CGPoint(x: 4, y: 12 + CGFloat(index) * 30), withAttributes: attrs)
-            }
-        }
-        return rasterData(image: image)
+        let now = TimeUtil.nowMs()
+        let businessDate = TimeUtil.businessDate(timezoneId: "Asia/Ho_Chi_Minh")
+        let order = Order(shopId: profile.shopId, deviceId: "printer-test", receiptNumber: 1,
+                          orderCode: OrderCode.make(businessDate: businessDate, counterCode: "Q01", dailySequence: 1),
+                          counterCode: "Q01", dailySequence: 1,
+                          subtotalVnd: 57_500, discountVnd: 2_500, totalVnd: 55_000,
+                          paymentMethod: .vietqr, customerName: "Khách in thử",
+                          paymentReference: "IN-THU-MAY-IN", vietQrPayload: "QUAYTAPHOA-TEST-PRINT",
+                          paymentBankName: "Máy in thử", paymentAccountName: "QUAY TAP HOA",
+                          paymentAccountLast4: "0000",
+                          checkoutAttemptId: "printer-test", createdAtUtc: now, businessDate: businessDate)
+        let receipt = Receipt(shopName: shopName, shopTimezone: "Asia/Ho_Chi_Minh",
+                              counterName: "Quầy Q01 (máy này)", order: order,
+                              lines: [
+                                OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Mì Hảo Hảo",
+                                          barcodeSnapshot: "000001", unitPriceVnd: 4_500, quantity: 5, lineTotalVnd: 22_500),
+                                OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Coca-Cola",
+                                          barcodeSnapshot: "000002", unitPriceVnd: 10_000, quantity: 2, lineTotalVnd: 20_000),
+                                OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Oreo",
+                                          barcodeSnapshot: "000003", unitPriceVnd: 15_000, quantity: 1, lineTotalVnd: 15_000),
+                              ], isPaymentSlip: true)
+        return printData(receipt: receipt, profile: profile)
     }
 }
 
@@ -179,6 +438,8 @@ enum PrintTransportError: Error {
     case printerNotFound
     case writeFailed
     case timeout
+    case invalidEndpoint
+    case connectionFailed
 }
 
 /// Transport BLE: quét, kết nối, ghi theo chunk. Kết quả "sent" chỉ khi mọi chunk ghi thành công
@@ -322,15 +583,76 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     }
 }
 
+/// Transport LAN TCP 9100: dùng cho máy in mạng thật và phần mềm giả lập ESC/POS trên máy tính.
+/// Hồ sơ giả lập chỉ là một PrinterProfile LAN lưu trong DB của thiết bị dev; bản TestFlight/Release
+/// không tự tạo hồ sơ này nên không ảnh hưởng kiểm thử máy in thật.
+@MainActor
+final class LANPrinterTransport {
+    func send(data: Data, host: String?, port: Int64) async -> Result<Void, PrintTransportError> {
+        let trimmedHost = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmedHost.isEmpty, port > 0, port <= 65_535,
+              let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
+            return .failure(.invalidEndpoint)
+        }
+        let connection = NWConnection(host: NWEndpoint.Host(trimmedHost), port: nwPort, using: .tcp)
+        return await withCheckedContinuation { continuation in
+            var finished = false
+            func finish(_ result: Result<Void, PrintTransportError>) {
+                guard !finished else { return }
+                finished = true
+                connection.cancel()
+                continuation.resume(returning: result)
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.send(content: data, completion: .contentProcessed { error in
+                        if error != nil {
+                            finish(.failure(.writeFailed))
+                        } else {
+                            // Máy in LAN thường không ACK từng byte; gửi xong + đóng êm được coi là sent.
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 250_000_000)
+                                finish(.success(()))
+                            }
+                        }
+                    })
+                case .failed, .cancelled:
+                    finish(.failure(.connectionFailed))
+                default:
+                    break
+                }
+            }
+            connection.start(queue: .main)
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                finish(.failure(.timeout))
+            }
+        }
+    }
+}
+
 // MARK: - PrintService
 
 @MainActor
 final class PrintService {
     private let repo: StoreRepository
     private let transport = BLEPrinterTransport()
+    private let lanTransport = LANPrinterTransport()
 
     init(repo: StoreRepository) {
         self.repo = repo
+    }
+
+    private func send(data: Data, profile: PrinterProfile) async -> Result<Void, PrintTransportError> {
+        if profile.isLAN {
+            return await lanTransport.send(data: data, host: profile.host, port: profile.port)
+        }
+        return await withCheckedContinuation { continuation in
+            transport.send(data: data, peripheralIdentifier: profile.peripheralIdentifier) { result in
+                continuation.resume(returning: result)
+            }
+        }
     }
 
     /// Tạo job mới cho orderId và gửi in. Trả trạng thái cuối của job.
@@ -339,11 +661,7 @@ final class PrintService {
             ?? PrintJob(orderId: receipt.order.id, printerProfileId: profile.id)
         try? repo.updatePrintJob(id: job.id, status: .sending)
         let data = ESCPOSDriver.printData(receipt: receipt, profile: profile)
-        let result = await withCheckedContinuation { continuation in
-            transport.send(data: data, peripheralIdentifier: profile.peripheralIdentifier) { result in
-                continuation.resume(returning: result)
-            }
-        }
+        let result = await send(data: data, profile: profile)
         let finalStatus: PrintJobStatus
         var errorCode: String?
         switch result {
@@ -355,6 +673,10 @@ final class PrintService {
                 finalStatus = .failed; errorCode = "BLUETOOTH_UNAVAILABLE"
             case .printerNotFound:
                 finalStatus = .failed; errorCode = "PRINTER_NOT_FOUND"
+            case .invalidEndpoint:
+                finalStatus = .failed; errorCode = "PRINTER_ENDPOINT_INVALID"
+            case .connectionFailed:
+                finalStatus = .failed; errorCode = "PRINTER_CONNECTION_FAILED"
             case .writeFailed:
                 finalStatus = .unknown; errorCode = "PRINT_UNKNOWN"
             case .timeout:
@@ -368,13 +690,14 @@ final class PrintService {
         return updated
     }
 
+    /// In phiếu thanh toán QR trước khi lưu đơn. Job gắn với mã đơn đã giữ để truy vết lần in.
+    func printPaymentSlip(receipt: Receipt, profile: PrinterProfile) async -> PrintJob {
+        await print(receipt: receipt, profile: profile)
+    }
+
     func printTest(shopName: String, profile: PrinterProfile) async -> Bool {
         let data = ESCPOSDriver.testData(shopName: shopName, profile: profile)
-        let result = await withCheckedContinuation { continuation in
-            transport.send(data: data, peripheralIdentifier: profile.peripheralIdentifier) { result in
-                continuation.resume(returning: result)
-            }
-        }
+        let result = await send(data: data, profile: profile)
         if case .success = result { return true }
         return false
     }

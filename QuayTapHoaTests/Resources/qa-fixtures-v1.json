@@ -214,6 +214,46 @@
         "ordersOnHost": 1
       },
       "id": "lan-replay-dedupe"
+    },
+    {
+      "id": "vietqr-confirmed",
+      "description": "Thanh toán VietQR: người bán xác nhận đã nhận tiền; đơn lưu với mã đơn làm nội dung chuyển khoản và snapshot payload VietQR.",
+      "cart": [
+        {
+          "barcode": "000001",
+          "quantity": 5
+        },
+        {
+          "barcode": "000002",
+          "quantity": 2
+        },
+        {
+          "barcode": "000003",
+          "quantity": 1
+        }
+      ],
+      "discountVnd": 2500,
+      "payment": {
+        "method": "vietqr",
+        "sellerConfirmed": true
+      },
+      "expected": {
+        "saved": true,
+        "subtotalVnd": 57500,
+        "totalVnd": 55000,
+        "changeVnd": null,
+        "orderCodeValid": true,
+        "paymentReferenceEqualsOrderCode": true
+      }
+    },
+    {
+      "id": "order-code-multi-counter",
+      "description": "Hai quầy Q01 và Q02 cùng chốt đơn đầu tiên trong ngày: mã đơn khác nhau, cùng số thứ tự 0001 của từng quầy, số kiểm tra hợp lệ.",
+      "expected": {
+        "distinctOrderCodes": true,
+        "orderCodeValid": true,
+        "ordersCreated": 2
+      }
     }
   ],
   "shop": {

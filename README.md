@@ -44,6 +44,9 @@ QuayTapHoa/
 QuayTapHoaWidget/ WidgetKit: doanh thu/số đơn, Lock Screen ẩn tiền, deep link quaytaphoa://shop/<id>/revenue
 QuayTapHoaTests/  XCTest chạy fixture qa-fixtures-v1.json + Code128 + LAN
 docs/contracts/   Hợp đồng dùng chung với Android (không tự đổi — mở PR ở cả hai repo)
+docs/vietqr-and-order-code.md  VietQR offline + công thức mã đơn đối soát nhiều quầy
+docs/printer-emulator.md       Kiểm thử in bằng giả lập ESC/POS (CrossEscPos / tools/escpos_emulator.py)
+docs/pro-testing.md            Kiểm thử Pro bằng StoreKit local + sandbox
 ```
 
 Điều hướng: 4 tab **Trang chủ / Sản phẩm / Đơn hàng / Cài đặt**; iPad dùng `NavigationSplitView`.

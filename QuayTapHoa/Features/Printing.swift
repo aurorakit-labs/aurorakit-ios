@@ -1,11 +1,12 @@
 import SwiftUI
 import CoreBluetooth
 
-/// S21 Máy in của tôi: danh sách profile máy in BLE 58/80mm.
+/// S21 Máy in của tôi: profile BLE/LAN 58/80mm, gồm máy in mạng và giả lập ESC/POS khi dev.
 struct PrintersView: View {
     @Environment(AppStore.self) private var store
     @State private var profiles: [PrinterProfile] = []
     @State private var showDiscovery = false
+    @State private var newLANProfile: PrinterProfile?
 
     var body: some View {
         List {
@@ -29,9 +30,19 @@ struct PrintersView: View {
                                 .foregroundStyle(AppTheme.palette.textPrimary)
                             Text("\(profile.paperWidthMm)mm · \(profile.encodingFallback == "bitmap" ? "In bitmap tiếng Việt" : "In chữ gốc")")
                                 .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                            if profile.isLAN {
+                                Text(profile.endpointDescription)
+                                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                            }
                         }
                         Spacer()
-                        StatusBadge(text: "BLE", systemImage: "dot.radiowaves.left.and.right", color: AppTheme.palette.selectedText)
+                        if profile.isEmulator {
+                            StatusBadge(text: "Giả lập", systemImage: "desktopcomputer", color: AppTheme.palette.accentOrange)
+                        } else if profile.isLAN {
+                            StatusBadge(text: "LAN", systemImage: "network", color: AppTheme.palette.selectedText)
+                        } else {
+                            StatusBadge(text: "BLE", systemImage: "dot.radiowaves.left.and.right", color: AppTheme.palette.selectedText)
+                        }
                     }
                     .frame(minHeight: AppTheme.minTouch)
                 }
@@ -48,9 +59,28 @@ struct PrintersView: View {
                 Button {
                     showDiscovery = true
                 } label: {
-                    Label("Tìm và kết nối máy in", systemImage: "magnifyingglass")
+                    Label("Tìm máy in Bluetooth", systemImage: "magnifyingglass")
                 }
                 .frame(minHeight: AppTheme.minTouch)
+                Button {
+                    guard let shop = store.currentShop else { return }
+                    newLANProfile = PrinterProfile(shopId: shop.id, displayName: "Máy in LAN",
+                                                   transport: "lan", host: "", port: 9100)
+                } label: {
+                    Label("Thêm máy in LAN", systemImage: "network")
+                }
+                .frame(minHeight: AppTheme.minTouch)
+                Button {
+                    guard let shop = store.currentShop else { return }
+                    newLANProfile = PrinterProfile(shopId: shop.id, displayName: "Giả lập ESC/POS trên máy tính",
+                                                   transport: "lan", host: Self.defaultEmulatorHost, port: 9100,
+                                                   isEmulator: true)
+                } label: {
+                    Label("Thêm giả lập máy in (dev)", systemImage: "desktopcomputer")
+                }
+                .frame(minHeight: AppTheme.minTouch)
+            } footer: {
+                Text("Giả lập chỉ là hồ sơ LAN lưu trên máy dev. Mở phần mềm giả lập ESC/POS trên máy tính, nhập IP của máy tính và cổng 9100. Bản TestFlight không tự tạo hồ sơ giả lập.")
             }
         }
         .navigationTitle("Máy in của tôi")
@@ -58,6 +88,21 @@ struct PrintersView: View {
         .sheet(isPresented: $showDiscovery) {
             NavigationStack { PrinterDiscoveryView() }
         }
+        .sheet(item: $newLANProfile) { profile in
+            NavigationStack { PrinterConfigView(profile: profile, isNew: true) }
+        }
+    }
+
+    static var defaultEmulatorHost: String {
+        #if DEBUG
+        #if targetEnvironment(simulator)
+        return "127.0.0.1"
+        #else
+        return ""
+        #endif
+        #else
+        return ""
+        #endif
     }
 
     private func reload() {
@@ -172,6 +217,28 @@ struct PrinterConfigView: View {
                 TextField("Tên máy in", text: $profile.displayName)
                     .frame(minHeight: AppTheme.minTouch)
                     .accessibilityLabel("Tên máy in")
+                Picker("Kết nối", selection: $profile.transport) {
+                    Text("Bluetooth (BLE)").tag("ble")
+                    Text("Mạng LAN").tag("lan")
+                }
+                .pickerStyle(.segmented)
+                .frame(minHeight: AppTheme.minTouch)
+                if profile.isLAN {
+                    TextField("Địa chỉ IP hoặc tên máy", text: Binding(
+                        get: { profile.host ?? "" },
+                        set: { profile.host = $0 }
+                    ))
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    TextField("Cổng", value: $profile.port, format: .number)
+                        .keyboardType(.numberPad)
+                    Toggle("Đây là giả lập trên máy tính (dev)", isOn: $profile.isEmulator)
+                    Text(profile.isEmulator
+                         ? "Mở phần mềm giả lập ESC/POS trên máy tính, cho nghe cổng 9100. iPhone thật nhập IP LAN của máy tính; Simulator dùng 127.0.0.1."
+                         : "Máy in mạng thật thường dùng cổng 9100. Điện thoại và máy in cần cùng mạng LAN.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                }
                 Picker("Khổ giấy", selection: $profile.paperWidthMm) {
                     Text("58mm").tag(Int64(58))
                     Text("80mm").tag(Int64(80))
@@ -221,8 +288,10 @@ struct PrinterConfigView: View {
             isTesting = false
             testSuccess = ok
             testResult = ok
-                ? "Đã gửi dữ liệu in thử. Kiểm tra phiếu giấy có đọc rõ tiếng Việt không."
-                : "Chưa gửi được dữ liệu in. Kiểm tra Bluetooth, giấy và khoảng cách tới máy in."
+                ? "Đã gửi dữ liệu in thử. Kiểm tra phiếu có đủ mã đơn, số tiền, QR và tiếng Việt không."
+                : (profile.isLAN
+                   ? "Chưa gửi được dữ liệu in. Kiểm tra IP/cổng, máy giả lập hoặc máy in LAN đã mở và cùng mạng Wi-Fi."
+                   : "Chưa gửi được dữ liệu in. Kiểm tra Bluetooth, giấy và khoảng cách tới máy in.")
         }
     }
 }

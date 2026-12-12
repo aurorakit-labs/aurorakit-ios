@@ -23,9 +23,11 @@ struct OrderListView: View {
                 } label: {
                     HStack(spacing: AppTheme.space12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Phiếu #\(order.receiptNumber)")
+                            Text(order.displayOrderCode)
                                 .font(.body.weight(.medium))
                                 .foregroundStyle(AppTheme.palette.textPrimary)
+                            Text("\(order.customerName ?? "Khách lẻ") · \(order.paymentMethod.displayName) · Quầy \(order.counterCode)")
+                                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                             Text(TimeUtil.displayTime(ms: order.createdAtUtc,
                                                       timezoneId: store.currentShop?.timezone ?? "Asia/Ho_Chi_Minh"))
                                 .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
@@ -223,6 +225,6 @@ struct RevenueView: View {
         revenue = try? store.repo.dayRevenue(shopId: shop.id, businessDate: businessDate)
         byDevice = (try? store.repo.revenueByDevice(shopId: shop.id, businessDate: businessDate)) ?? []
         let devices = (try? store.repo.devices(shopId: shop.id)) ?? []
-        deviceNames = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.displayName) })
+        deviceNames = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, "Quầy \($0.counterCode) — \($0.displayName)") })
     }
 }

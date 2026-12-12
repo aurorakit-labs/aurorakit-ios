@@ -47,6 +47,9 @@ final class FixtureTests: XCTestCase {
             var orderVisibleInHistory: Bool?
             var acks: Int?
             var ordersOnHost: Int?
+            var orderCodeValid: Bool?
+            var paymentReferenceEqualsOrderCode: Bool?
+            var distinctOrderCodes: Bool?
         }
         struct PriceChange: Decodable { var barcode: String; var newPriceVnd: Int64 }
         struct Cancel: Decodable { var actorRole: String; var reason: String }
@@ -254,6 +257,27 @@ final class FixtureTests: XCTestCase {
             return
         }
 
+        if scenario.id == "order-code-multi-counter" {
+            // Hai quầy cùng chốt đơn đầu tiên trong ngày: mã khác nhau nhờ mã quầy.
+            var codes: [String] = []
+            for (deviceId, counter) in [("owner-device", "Q01"), ("staff-device", "Q02")] {
+                let cart = try fillCart(repo: repo, shop: shop,
+                                        items: [Fixture.CartItem(barcode: "000003", quantity: 1)], byBarcode: byBarcode)
+                // fillCart dùng device test-device cho giỏ; checkout theo device của quầy.
+                let detail = try repo.checkout(shop: shop, deviceId: deviceId, cartId: cart.id, discountVnd: 0,
+                                               method: .cash, cashReceivedVnd: 20000, sellerConfirmed: false,
+                                               enqueueOutbox: false, counterCode: counter)
+                codes.append(detail.order.displayOrderCode)
+                XCTAssertEqual(detail.order.dailySequence, 1, scenario.id)
+                XCTAssertEqual(detail.order.counterCode, counter, scenario.id)
+            }
+            XCTAssertEqual(Set(codes).count, 2, scenario.id)
+            XCTAssertTrue(codes.allSatisfy { OrderCode.isValid($0) }, scenario.id)
+            XCTAssertEqual(try repo.orderHistory(shopId: shop.id, deviceId: nil, limit: 10, offset: 0).count,
+                           expected?.ordersCreated, scenario.id)
+            return
+        }
+
         guard let cartItems = scenario.cart else {
             XCTFail("Scenario \(scenario.id) thiếu cart/action")
             return
@@ -276,7 +300,11 @@ final class FixtureTests: XCTestCase {
         }
 
         let payment = try XCTUnwrap(scenario.payment)
-        let method: PaymentMethod = payment.method == "transfer" ? .transfer : .cash
+        let method: PaymentMethod = payment.method == "transfer" ? .transfer : (payment.method == "vietqr" ? .vietqr : .cash)
+        let paymentAccount = method == .vietqr
+            ? PaymentAccountConfig(shopId: shop.id, bankBin: "970436", bankName: "Vietcombank",
+                                   accountNumber: "0123456789", accountName: "NGUYEN VAN A", enabled: true)
+            : nil
 
         if expected?.saved == false {
             XCTAssertThrowsError(try repo.checkout(shop: shop, deviceId: "test-device", cartId: cart.id,
@@ -295,7 +323,15 @@ final class FixtureTests: XCTestCase {
                                        discountVnd: discount, method: method,
                                        cashReceivedVnd: payment.cashReceivedVnd,
                                        sellerConfirmed: payment.sellerConfirmed ?? false,
-                                       enqueueOutbox: false)
+                                       enqueueOutbox: false, paymentAccount: paymentAccount)
+        if expected?.orderCodeValid == true {
+            XCTAssertTrue(OrderCode.isValid(detail.order.displayOrderCode), scenario.id)
+        }
+        if expected?.paymentReferenceEqualsOrderCode == true {
+            XCTAssertEqual(detail.order.paymentReference, detail.order.displayOrderCode, scenario.id)
+            XCTAssertTrue(detail.order.vietQrPayload?.contains(detail.order.displayOrderCode) == true, scenario.id)
+            XCTAssertTrue(detail.order.vietQrPayload?.contains("540555000") == true, scenario.id)
+        }
         // Chỉ khẳng định các trường fixture có khai báo (vd cancel-excluded-from-revenue
         // chỉ khai báo doanh thu/trạng thái, không khai báo subtotal/total/change).
         if let subtotal = expected?.subtotalVnd {

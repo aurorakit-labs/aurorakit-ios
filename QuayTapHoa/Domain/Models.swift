@@ -11,6 +11,17 @@ public enum Role: String, Codable, Sendable {
 public enum PaymentMethod: String, Codable, Sendable {
     case cash
     case transfer
+    case vietqr
+
+    public var displayName: String {
+        switch self {
+        case .cash: return "Tiền mặt"
+        case .transfer: return "Chuyển khoản"
+        case .vietqr: return "VietQR"
+        }
+    }
+
+    public var isBankTransfer: Bool { self == .transfer || self == .vietqr }
 }
 
 public enum OrderStatus: String, Codable, Sendable {
@@ -30,16 +41,22 @@ public struct Shop: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var timezone: String
+    /// Địa chỉ/số điện thoại hiển thị trên phiếu (không bắt buộc; optional để backup cũ vẫn đọc được).
+    public var address: String?
+    public var phone: String?
     public var createdAtUtc: Int64
     public var updatedAtUtc: Int64
     public var catalogRevision: Int64
 
     public init(id: String = UUID().uuidString, name: String, timezone: String = "Asia/Ho_Chi_Minh",
+                address: String? = nil, phone: String? = nil,
                 createdAtUtc: Int64 = TimeUtil.nowMs(), updatedAtUtc: Int64 = TimeUtil.nowMs(),
                 catalogRevision: Int64 = 0) {
         self.id = id
         self.name = name
         self.timezone = timezone
+        self.address = address
+        self.phone = phone
         self.createdAtUtc = createdAtUtc
         self.updatedAtUtc = updatedAtUtc
         self.catalogRevision = catalogRevision
@@ -105,14 +122,33 @@ public struct Cart: Codable, Equatable, Identifiable, Sendable {
     public var deviceId: String
     public var updatedAtUtc: Int64
     public var checkoutAttemptId: String?
+    /// Mã đơn đã giữ trước để in/hiển thị VietQR. Giỏ đổi nội dung thì mã giữ bị xóa;
+    /// số thứ tự đã cấp không tái sử dụng để tránh trùng nội dung chuyển khoản.
+    public var reservedOrderCode: String?
+    public var reservedCounterCode: String?
+    public var reservedDailySequence: Int64?
+    public var reservedBusinessDate: String?
 
     public init(id: String = UUID().uuidString, shopId: String, deviceId: String,
-                updatedAtUtc: Int64 = TimeUtil.nowMs(), checkoutAttemptId: String? = nil) {
+                updatedAtUtc: Int64 = TimeUtil.nowMs(), checkoutAttemptId: String? = nil,
+                reservedOrderCode: String? = nil, reservedCounterCode: String? = nil,
+                reservedDailySequence: Int64? = nil, reservedBusinessDate: String? = nil) {
         self.id = id
         self.shopId = shopId
         self.deviceId = deviceId
         self.updatedAtUtc = updatedAtUtc
         self.checkoutAttemptId = checkoutAttemptId
+        self.reservedOrderCode = reservedOrderCode
+        self.reservedCounterCode = reservedCounterCode
+        self.reservedDailySequence = reservedDailySequence
+        self.reservedBusinessDate = reservedBusinessDate
+    }
+
+    public var reservation: OrderReservation? {
+        guard let reservedOrderCode, let reservedCounterCode,
+              let reservedDailySequence, let reservedBusinessDate else { return nil }
+        return OrderReservation(orderCode: reservedOrderCode, counterCode: reservedCounterCode,
+                                dailySequence: reservedDailySequence, businessDate: reservedBusinessDate)
     }
 }
 
@@ -147,7 +183,12 @@ public struct Order: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var shopId: String
     public var deviceId: String
+    /// Số thứ tự trong ngày của quầy (giữ tên cũ để tương thích fixture/test).
     public var receiptNumber: Int64
+    /// Mã đơn đối soát HD-YYYYMMDD-Q##-####-CC; duy nhất trong shop kể cả nhiều quầy bán đồng thời.
+    public var orderCode: String
+    public var counterCode: String
+    public var dailySequence: Int64
     public var status: OrderStatus
     public var subtotalVnd: Int64
     public var discountVnd: Int64
@@ -155,18 +196,38 @@ public struct Order: Codable, Equatable, Identifiable, Sendable {
     public var paymentMethod: PaymentMethod
     public var cashReceivedVnd: Int64?
     public var changeVnd: Int64?
+    public var customerName: String?
+    public var customerPhone: String?
+    public var customerNote: String?
+    /// Nội dung chuyển khoản dùng để đối soát sao kê (thường bằng orderCode).
+    public var paymentReference: String?
+    /// Snapshot payload VietQR tại thời điểm bán; phiếu cũ vẫn đúng tài khoản dù cấu hình sau này thay đổi.
+    public var vietQrPayload: String?
+    public var paymentBankName: String?
+    public var paymentAccountName: String?
+    public var paymentAccountLast4: String?
     public var checkoutAttemptId: String
     public var createdAtUtc: Int64
     public var businessDate: String
 
     public init(id: String = UUID().uuidString, shopId: String, deviceId: String, receiptNumber: Int64,
+                orderCode: String = "", counterCode: String = "Q01", dailySequence: Int64 = 0,
                 status: OrderStatus = .paid, subtotalVnd: Int64, discountVnd: Int64, totalVnd: Int64,
                 paymentMethod: PaymentMethod, cashReceivedVnd: Int64? = nil, changeVnd: Int64? = nil,
+                customerName: String? = nil, customerPhone: String? = nil, customerNote: String? = nil,
+                paymentReference: String? = nil, vietQrPayload: String? = nil,
+                paymentBankName: String? = nil, paymentAccountName: String? = nil,
+                paymentAccountLast4: String? = nil,
                 checkoutAttemptId: String, createdAtUtc: Int64 = TimeUtil.nowMs(), businessDate: String) {
         self.id = id
         self.shopId = shopId
         self.deviceId = deviceId
         self.receiptNumber = receiptNumber
+        self.dailySequence = dailySequence > 0 ? dailySequence : receiptNumber
+        self.counterCode = OrderCode.normalizedCounterCode(counterCode)
+        self.orderCode = orderCode.isEmpty
+            ? OrderCode.make(businessDate: businessDate, counterCode: self.counterCode, dailySequence: self.dailySequence)
+            : orderCode
         self.status = status
         self.subtotalVnd = subtotalVnd
         self.discountVnd = discountVnd
@@ -174,9 +235,63 @@ public struct Order: Codable, Equatable, Identifiable, Sendable {
         self.paymentMethod = paymentMethod
         self.cashReceivedVnd = cashReceivedVnd
         self.changeVnd = changeVnd
+        self.customerName = customerName
+        self.customerPhone = customerPhone
+        self.customerNote = customerNote
+        self.paymentReference = paymentReference
+        self.vietQrPayload = vietQrPayload
+        self.paymentBankName = paymentBankName
+        self.paymentAccountName = paymentAccountName
+        self.paymentAccountLast4 = paymentAccountLast4
         self.checkoutAttemptId = checkoutAttemptId
         self.createdAtUtc = createdAtUtc
         self.businessDate = businessDate
+    }
+
+    public var displayOrderCode: String {
+        orderCode.isEmpty
+            ? OrderCode.make(businessDate: businessDate, counterCode: counterCode, dailySequence: dailySequence)
+            : orderCode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, shopId, deviceId, receiptNumber, orderCode, counterCode, dailySequence, status
+        case subtotalVnd, discountVnd, totalVnd, paymentMethod, cashReceivedVnd, changeVnd
+        case customerName, customerPhone, customerNote, paymentReference, vietQrPayload
+        case paymentBankName, paymentAccountName, paymentAccountLast4
+        case checkoutAttemptId, createdAtUtc, businessDate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        shopId = try container.decode(String.self, forKey: .shopId)
+        deviceId = try container.decode(String.self, forKey: .deviceId)
+        receiptNumber = try container.decode(Int64.self, forKey: .receiptNumber)
+        businessDate = try container.decode(String.self, forKey: .businessDate)
+        dailySequence = try container.decodeIfPresent(Int64.self, forKey: .dailySequence) ?? receiptNumber
+        counterCode = OrderCode.normalizedCounterCode(
+            try container.decodeIfPresent(String.self, forKey: .counterCode) ?? OrderCode.fallbackCounterCode(deviceId: deviceId)
+        )
+        orderCode = try container.decodeIfPresent(String.self, forKey: .orderCode)
+            ?? OrderCode.make(businessDate: businessDate, counterCode: counterCode, dailySequence: dailySequence)
+        status = try container.decode(OrderStatus.self, forKey: .status)
+        subtotalVnd = try container.decode(Int64.self, forKey: .subtotalVnd)
+        discountVnd = try container.decode(Int64.self, forKey: .discountVnd)
+        totalVnd = try container.decode(Int64.self, forKey: .totalVnd)
+        paymentMethod = try container.decode(PaymentMethod.self, forKey: .paymentMethod)
+        cashReceivedVnd = try container.decodeIfPresent(Int64.self, forKey: .cashReceivedVnd)
+        changeVnd = try container.decodeIfPresent(Int64.self, forKey: .changeVnd)
+        customerName = try container.decodeIfPresent(String.self, forKey: .customerName)
+        customerPhone = try container.decodeIfPresent(String.self, forKey: .customerPhone)
+        customerNote = try container.decodeIfPresent(String.self, forKey: .customerNote)
+        paymentReference = try container.decodeIfPresent(String.self, forKey: .paymentReference)
+        vietQrPayload = try container.decodeIfPresent(String.self, forKey: .vietQrPayload)
+        paymentBankName = try container.decodeIfPresent(String.self, forKey: .paymentBankName)
+        paymentAccountName = try container.decodeIfPresent(String.self, forKey: .paymentAccountName)
+        paymentAccountLast4 = try container.decodeIfPresent(String.self, forKey: .paymentAccountLast4)
+        checkoutAttemptId = try container.decode(String.self, forKey: .checkoutAttemptId)
+        createdAtUtc = try container.decode(Int64.self, forKey: .createdAtUtc)
     }
 }
 
@@ -228,22 +343,45 @@ public struct DeviceRecord: Codable, Equatable, Identifiable, Sendable {
     public var shopId: String
     public var displayName: String
     public var role: Role
+    /// Mã quầy Q## do máy chủ cấp; là một phần của mã đơn để tránh trùng giữa các quầy.
+    public var counterCode: String
     public var publicKeyFingerprint: String
     public var pairedAtUtc: Int64
     public var revokedAtUtc: Int64?
     public var lastSeenAtUtc: Int64
 
     public init(id: String, shopId: String, displayName: String, role: Role,
+                counterCode: String = "Q02",
                 publicKeyFingerprint: String, pairedAtUtc: Int64 = TimeUtil.nowMs(),
                 revokedAtUtc: Int64? = nil, lastSeenAtUtc: Int64 = TimeUtil.nowMs()) {
         self.id = id
         self.shopId = shopId
         self.displayName = displayName
         self.role = role
+        self.counterCode = OrderCode.normalizedCounterCode(counterCode)
         self.publicKeyFingerprint = publicKeyFingerprint
         self.pairedAtUtc = pairedAtUtc
         self.revokedAtUtc = revokedAtUtc
         self.lastSeenAtUtc = lastSeenAtUtc
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, shopId, displayName, role, counterCode, publicKeyFingerprint, pairedAtUtc, revokedAtUtc, lastSeenAtUtc
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        shopId = try container.decode(String.self, forKey: .shopId)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        role = try container.decode(Role.self, forKey: .role)
+        counterCode = OrderCode.normalizedCounterCode(
+            try container.decodeIfPresent(String.self, forKey: .counterCode) ?? OrderCode.fallbackCounterCode(deviceId: id)
+        )
+        publicKeyFingerprint = try container.decode(String.self, forKey: .publicKeyFingerprint)
+        pairedAtUtc = try container.decode(Int64.self, forKey: .pairedAtUtc)
+        revokedAtUtc = try container.decodeIfPresent(Int64.self, forKey: .revokedAtUtc)
+        lastSeenAtUtc = try container.decode(Int64.self, forKey: .lastSeenAtUtc)
     }
 }
 
@@ -309,14 +447,19 @@ public struct PrinterProfile: Codable, Equatable, Identifiable, Sendable {
     public var shopId: String
     public var displayName: String
     public var paperWidthMm: Int64
-    public var transport: String // ble
+    public var transport: String // ble / lan
     public var modelName: String
     public var encodingFallback: String // bitmap / native
     public var peripheralIdentifier: String?
+    /// Máy in LAN thật hoặc phần mềm giả lập ESC/POS đều dùng TCP 9100.
+    public var host: String?
+    public var port: Int64
+    public var isEmulator: Bool
 
     public init(id: String = UUID().uuidString, shopId: String, displayName: String,
                 paperWidthMm: Int64 = 58, transport: String = "ble", modelName: String = "",
-                encodingFallback: String = "bitmap", peripheralIdentifier: String? = nil) {
+                encodingFallback: String = "bitmap", peripheralIdentifier: String? = nil,
+                host: String? = nil, port: Int64 = 9100, isEmulator: Bool = false) {
         self.id = id
         self.shopId = shopId
         self.displayName = displayName
@@ -325,6 +468,35 @@ public struct PrinterProfile: Codable, Equatable, Identifiable, Sendable {
         self.modelName = modelName
         self.encodingFallback = encodingFallback
         self.peripheralIdentifier = peripheralIdentifier
+        self.host = host
+        self.port = port
+        self.isEmulator = isEmulator
+    }
+
+    public var isLAN: Bool { transport == "lan" }
+    public var endpointDescription: String {
+        if isLAN { return "\(host ?? ""):\(port)" }
+        return "Bluetooth LE"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, shopId, displayName, paperWidthMm, transport, modelName, encodingFallback
+        case peripheralIdentifier, host, port, isEmulator
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        shopId = try container.decode(String.self, forKey: .shopId)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        paperWidthMm = try container.decode(Int64.self, forKey: .paperWidthMm)
+        transport = try container.decode(String.self, forKey: .transport)
+        modelName = try container.decode(String.self, forKey: .modelName)
+        encodingFallback = try container.decode(String.self, forKey: .encodingFallback)
+        peripheralIdentifier = try container.decodeIfPresent(String.self, forKey: .peripheralIdentifier)
+        host = try container.decodeIfPresent(String.self, forKey: .host)
+        port = try container.decodeIfPresent(Int64.self, forKey: .port) ?? 9100
+        isEmulator = try container.decodeIfPresent(Bool.self, forKey: .isEmulator) ?? false
     }
 }
 

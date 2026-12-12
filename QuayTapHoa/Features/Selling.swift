@@ -450,6 +450,12 @@ struct CheckoutView: View {
     @State private var method: PaymentMethod = .cash
     @State private var cashReceivedVnd: Int64 = 0
     @State private var sellerConfirmed = false
+    @State private var customerName = ""
+    @State private var customerPhone = ""
+    @State private var customerNote = ""
+    @State private var reservedOrderCode: String?
+    @State private var isPrintingSlip = false
+    @State private var slipMessage: String?
     @State private var errorText: String?
     @State private var isSaving = false
 
@@ -462,9 +468,16 @@ struct CheckoutView: View {
     private var canSave: Bool {
         switch method {
         case .cash: return cashReceivedVnd >= totalVnd && !store.cartLines.isEmpty
-        // Chuyển khoản: chính nút "Đã nhận tiền" là xác nhận của người bán (một chạm).
+        // Chuyển khoản/VietQR: chính nút "Đã nhận tiền" là xác nhận của người bán (một chạm).
         case .transfer: return !store.cartLines.isEmpty
+        case .vietqr: return !store.cartLines.isEmpty && store.paymentAccount?.enabled == true
         }
+    }
+
+    private var vietQrPayload: String? {
+        guard method == .vietqr, let config = store.paymentAccount, config.enabled,
+              let reservedOrderCode else { return nil }
+        return try? VietQR.payload(config: config, amountVnd: totalVnd, content: reservedOrderCode)
     }
 
     var body: some View {
@@ -489,9 +502,19 @@ struct CheckoutView: View {
                 }
             }
 
+            Section("Khách hàng (không bắt buộc)") {
+                TextField("Tên khách hàng", text: $customerName)
+                    .textInputAutocapitalization(.words)
+                TextField("Số điện thoại", text: $customerPhone)
+                    .keyboardType(.phonePad)
+                TextField("Ghi chú đơn hàng", text: $customerNote, axis: .vertical)
+                    .lineLimit(2...3)
+            }
+
             Section("Phương thức") {
                 Picker("Phương thức thanh toán", selection: $method) {
                     Text("Tiền mặt").tag(PaymentMethod.cash)
+                    Text("VietQR").tag(PaymentMethod.vietqr)
                     Text("Chuyển khoản").tag(PaymentMethod.transfer)
                 }
                 .pickerStyle(.segmented)
@@ -522,12 +545,56 @@ struct CheckoutView: View {
                                   color: changeVnd >= 0 ? AppTheme.palette.success : AppTheme.palette.error)
                     }
                 }
+            } else if method == .vietqr {
+                Section {
+                    if let config = store.paymentAccount, config.enabled {
+                        HStack {
+                            Text("Số tiền cần nhận").foregroundStyle(AppTheme.palette.textSecondary)
+                            Spacer()
+                            MoneyText(vnd: totalVnd, font: .money(.title3))
+                        }
+                        if let payload = vietQrPayload, let qr = LabelRenderer.qrImage(code: payload, size: 240) {
+                            Image(uiImage: qr)
+                                .resizable()
+                                .interpolation(.none)
+                                .scaledToFit()
+                                .frame(maxWidth: 260, maxHeight: 260)
+                                .frame(maxWidth: .infinity)
+                                .accessibilityLabel("Mã VietQR thanh toán")
+                        }
+                        LabeledContent("Ngân hàng", value: config.bankName)
+                        LabeledContent("Chủ tài khoản", value: config.accountName)
+                        LabeledContent("Tài khoản", value: config.maskedAccountNumber)
+                        LabeledContent("Nội dung", value: reservedOrderCode ?? "Đang tạo mã đơn…")
+                        SecondaryButton(title: isPrintingSlip ? "Đang in mã QR…" : "In mã QR cho khách", systemImage: "printer.fill") {
+                            printPaymentSlip()
+                        }
+                        .disabled(isPrintingSlip)
+                        if let slipMessage {
+                            Text(slipMessage).font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        Text("Khách quét mã bằng app ngân hàng. Mã đã gồm đúng số tiền và mã đơn để đối soát. Khi tiền về, bấm \"Đã nhận tiền\".")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.palette.textSecondary)
+                    } else {
+                        Text("Chưa cấu hình tài khoản nhận VietQR. Chủ quầy vào Cài đặt → Thanh toán VietQR để thêm ngân hàng và số tài khoản, hoặc chọn Chuyển khoản thủ công.")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                } header: {
+                    Text("VietQR")
+                } footer: {
+                    Text("VietQR được tạo offline trên máy. App không xác minh giao dịch ngân hàng; chỉ bấm \"Đã nhận tiền\" khi đã kiểm tra và nhận đủ tiền.")
+                }
             } else {
                 Section {
                     HStack {
                         Text("Số tiền cần nhận").foregroundStyle(AppTheme.palette.textSecondary)
                         Spacer()
                         MoneyText(vnd: totalVnd, font: .money(.title3))
+                    }
+                    if let reservedOrderCode {
+                        LabeledContent("Nội dung chuyển khoản", value: reservedOrderCode)
                     }
                     Text("Kiểm tra tài khoản ngân hàng của bạn. Khi đã nhận đủ tiền, bấm nút \"Đã nhận tiền\" bên dưới để lưu đơn và xem phiếu ngay.")
                         .font(.subheadline)
@@ -546,7 +613,7 @@ struct CheckoutView: View {
             }
 
             Section {
-                PrimaryButton(title: method == .transfer ? "Đã nhận tiền — lưu đơn và xem phiếu" : "Lưu đơn và xem phiếu",
+                PrimaryButton(title: method.isBankTransfer ? "Đã nhận tiền — lưu đơn và xem phiếu" : "Lưu đơn và xem phiếu",
                               systemImage: "checkmark.circle.fill",
                               isLoading: isSaving, isEnabled: canSave) {
                     save()
@@ -558,6 +625,41 @@ struct CheckoutView: View {
         .dismissKeyboardOnTap()
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Thanh toán")
+        .onAppear { reserveCodeIfNeeded() }
+        .onChange(of: method) { _, _ in reserveCodeIfNeeded() }
+        .onChange(of: store.cartLines.count) { _, _ in reservedOrderCode = nil; reserveCodeIfNeeded() }
+    }
+
+    private func reserveCodeIfNeeded() {
+        guard method.isBankTransfer, !store.cartLines.isEmpty else { return }
+        do {
+            reservedOrderCode = try store.reserveOrderCode().orderCode
+        } catch let error as DomainError {
+            errorText = error.userMessage
+        } catch {
+            errorText = "Không tạo được mã đơn cho mã QR. Hãy thử lại."
+        }
+    }
+
+    private func printPaymentSlip() {
+        isPrintingSlip = true
+        slipMessage = nil
+        Task {
+            do {
+                let job = try await store.printPaymentSlip(discountVnd: discountVnd, customerName: customerName,
+                                                           customerPhone: customerPhone, customerNote: customerNote)
+                if let job {
+                    slipMessage = job.status == .sent ? "Đã gửi mã QR tới máy in." : "Chưa rõ kết quả in mã QR, hãy kiểm tra giấy in."
+                } else {
+                    slipMessage = "Chưa chọn máy in mặc định. Vào Cài đặt → Máy in để cấu hình."
+                }
+            } catch let error as DomainError {
+                slipMessage = error.userMessage
+            } catch {
+                slipMessage = "Không in được mã QR. Khách vẫn quét mã trên màn hình được."
+            }
+            isPrintingSlip = false
+        }
     }
 
     private var quickCashOptions: [Int64] {
@@ -574,10 +676,12 @@ struct CheckoutView: View {
         isSaving = true
         errorText = nil
         do {
-            // Bấm nút ở phương thức chuyển khoản chính là xác nhận đã nhận đủ tiền.
+            // Bấm nút ở phương thức chuyển khoản/VietQR chính là xác nhận đã nhận đủ tiền.
             let receipt = try store.checkout(discountVnd: discountVnd, method: method,
                                              cashReceivedVnd: method == .cash ? cashReceivedVnd : nil,
-                                             sellerConfirmed: method == .transfer ? true : sellerConfirmed)
+                                             sellerConfirmed: method.isBankTransfer ? true : sellerConfirmed,
+                                             customerName: customerName, customerPhone: customerPhone,
+                                             customerNote: customerNote)
             isSaving = false
             onCompleted(receipt)
         } catch let error as DomainError {
@@ -658,8 +762,14 @@ struct BillView: View {
     private var receiptCard: some View {
         VStack(alignment: .leading, spacing: AppTheme.space8) {
             Text(receipt.shopName).font(.title3.bold()).foregroundStyle(AppTheme.palette.textPrimary)
+            if let address = receipt.shopAddress, !address.isEmpty {
+                Text(address).font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            }
+            if let phone = receipt.shopPhone, !phone.isEmpty {
+                Text("Điện thoại: \(phone)").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            }
             HStack {
-                Text("Phiếu #\(receipt.order.receiptNumber)").font(.headline)
+                Text("Mã đơn \(receipt.order.displayOrderCode)").font(.headline)
                 Spacer()
                 if receipt.order.status == .cancelled {
                     StatusBadge(text: "Đã hủy", systemImage: "xmark.circle.fill", color: AppTheme.palette.error)
@@ -669,11 +779,23 @@ struct BillView: View {
             }
             Text(TimeUtil.displayTime(ms: receipt.order.createdAtUtc, timezoneId: receipt.shopTimezone))
                 .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            Text(receipt.counterName ?? "Quầy \(receipt.order.counterCode)")
+                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            HStack { Text("Khách hàng").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(receipt.order.customerName ?? "Khách lẻ") }
+            if let phone = receipt.order.customerPhone, !phone.isEmpty {
+                HStack { Text("SĐT khách").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(phone) }
+            }
+            if let note = receipt.order.customerNote, !note.isEmpty {
+                Text("Ghi chú: \(note)").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            }
             Divider()
             ForEach(receipt.lines) { line in
                 HStack(alignment: .top) {
                     VStack(alignment: .leading) {
                         Text(line.productNameSnapshot).font(.body.weight(.medium))
+                        if let barcode = line.barcodeSnapshot, !barcode.isEmpty {
+                            Text("Mã: \(barcode)").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
                         Text("\(Money.format(line.unitPriceVnd)) × \(line.quantity)")
                             .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                     }
@@ -695,8 +817,29 @@ struct BillView: View {
                 if let change = receipt.order.changeVnd {
                     HStack { Text("Tiền thừa").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); MoneyText(vnd: change) }
                 }
-            case .transfer:
-                HStack { Text("Thanh toán").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text("Chuyển khoản") }
+            case .transfer, .vietqr:
+                HStack { Text("Thanh toán").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(receipt.order.paymentMethod.displayName) }
+                if let bank = receipt.order.paymentBankName, !bank.isEmpty {
+                    HStack { Text("Ngân hàng nhận").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(bank) }
+                }
+                if let accountName = receipt.order.paymentAccountName, !accountName.isEmpty {
+                    HStack { Text("Chủ tài khoản").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text(accountName) }
+                }
+                if let last4 = receipt.order.paymentAccountLast4, !last4.isEmpty {
+                    HStack { Text("Tài khoản nhận").foregroundStyle(AppTheme.palette.textSecondary); Spacer(); Text("••••\(last4)") }
+                }
+                Text("Nội dung chuyển khoản: \(receipt.order.paymentReference ?? receipt.order.displayOrderCode)")
+                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                if let payload = receipt.order.vietQrPayload, let qr = LabelRenderer.qrImage(code: payload, size: 220) {
+                    Image(uiImage: qr)
+                        .resizable()
+                        .interpolation(.none)
+                        .scaledToFit()
+                        .frame(maxWidth: 220, maxHeight: 220)
+                        .frame(maxWidth: .infinity)
+                    Text("VietQR của đơn này").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
             }
             if let cancellation = receipt.cancellation {
                 Divider()
@@ -747,13 +890,8 @@ struct BillView: View {
         isPreparingShare = true
         Task {
             let url = await Task.detached(priority: .userInitiated) { () -> URL? in
-                let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80)
-                let pageRect = CGRect(x: 0, y: 0, width: 420, height: max(300, image.size.height * 420 / max(1, image.size.width)))
-                let data = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
-                    ctx.beginPage()
-                    image.draw(in: pageRect)
-                }
-                return ShareFileWriter.write(data, fileName: "phieu-\(receipt.order.receiptNumber).pdf")
+                let data = ReceiptPDFRenderer.pdfData(receipt: receipt)
+                return ShareFileWriter.write(data, fileName: "phieu-\(receipt.order.displayOrderCode).pdf")
             }.value
             isPreparingShare = false
             if let url {

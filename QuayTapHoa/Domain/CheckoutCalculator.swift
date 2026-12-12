@@ -39,7 +39,7 @@ public enum CheckoutCalculator {
             guard let cash = cashReceivedVnd else { throw DomainError.insufficientCash }
             guard cash >= total else { throw DomainError.insufficientCash }
             return Totals(subtotalVnd: sub, discountVnd: discountVnd, totalVnd: total, changeVnd: cash - total)
-        case .transfer:
+        case .transfer, .vietqr:
             guard sellerConfirmed else { throw DomainError.transferNotConfirmed }
             return Totals(subtotalVnd: sub, discountVnd: discountVnd, totalVnd: total, changeVnd: nil)
         }

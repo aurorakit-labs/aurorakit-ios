@@ -110,3 +110,14 @@ Envelope JSON UTF-8 chung:
   chỉ host gửi `catalog_*` và `ack`. Thu hồi: host đặt `revokedAtUtc`; yêu cầu tiếp theo nhận
   `error` mã `revoked`; dữ liệu đã lưu tại host giữ nguyên, nhân viên vẫn xem được dữ liệu local.
 - Mã mời hết hạn hoặc sai quá số lần thử → `error` mã `pairing_failed`.
+
+## 10. Đồng bộ mã quầy, hồ sơ shop và VietQR (bổ sung cho §4–§5)
+
+- `catalog_snapshot` và `hello` (chiều máy chủ → nhân viên) có thể kèm các trường tùy chọn:
+  - `shopProfile`: `{name, timezone, address?, phone?}` — nhân viên áp dụng vào shop local.
+  - `counterCode`: mã quầy `Q##` máy chủ cấp riêng cho thiết bị nhận. Máy chủ cấp khi ghép quầy và trả lại ở mỗi lần `hello`/snapshot; mã đã cấp không đổi, không tái sử dụng.
+  - `paymentAccount`: cấu hình tài khoản nhận VietQR của shop (hoặc null), kèm `includesPaymentAccount=true` để phân biệt “chủ quầy đã xóa cấu hình” với máy chủ bản cũ không gửi trường này. Nhân viên chỉ đọc.
+- Máy chủ cấp mã quầy: thiết bị đã có mã thì giữ nguyên; thiết bị mới nhận `max(mã quầy của mọi thiết bị và đơn trong shop, 1) + 1` (`Q01` dành cho chủ quầy).
+- Nhân viên lưu mã quầy theo shop trên thiết bị của mình và dùng mã đó trong mọi mã đơn (domain-v1 §19.2). Chưa đồng bộ lần nào thì dùng mã dự phòng suy từ deviceId; sau lần đồng bộ đầu tiên phải dùng mã máy chủ cấp.
+- `order_event` mang nguyên `Order` gồm `orderCode`, `counterCode`, `dailySequence`, thông tin khách hàng và snapshot VietQR. Máy chủ dedupe theo `eventId`/`orderId` như §5; trùng `orderCode` với đơn khác thì áp dụng hậu tố `-Rxxxx` theo domain-v1 §19.2 và cập nhật bộ đếm số thứ tự của thiết bị gửi.
+- Mọi trường mới đều tùy chọn khi giải mã: peer bản cũ bỏ qua trường lạ; peer bản mới đọc payload cũ bằng giá trị mặc định.
