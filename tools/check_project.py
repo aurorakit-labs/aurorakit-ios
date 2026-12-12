@@ -150,6 +150,9 @@ for scenario_id, key, want in core_checks:
     got = scenarios.get(scenario_id, {}).get("expected", {}).get(key)
     if got != want:
         errors.append(f"Fixture {scenario_id}.expected.{key} phải là {want}, gặp {got}")
+for scenario in fixture["scenarios"]:
+    if "expected" not in scenario and "cases" not in scenario:
+        errors.append(f"Fixture scenario {scenario.get('id')} thiếu cả expected lẫn cases")
 products = {p["barcode"]: p["priceVnd"] for p in fixture["products"]}
 if products != {"000001": 4500, "000002": 10000, "000003": 15000}:
     errors.append(f"Fixture products sai: {products}")

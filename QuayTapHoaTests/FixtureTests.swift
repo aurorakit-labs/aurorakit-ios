@@ -63,7 +63,7 @@ final class FixtureTests: XCTestCase {
             var action: Action?
             var thenChangeCatalogPrice: PriceChange?
             var thenCancel: Cancel?
-            var expected: Expected
+            var expected: Expected?
         }
         var shop: ShopInfo
         var products: [ProductInfo]
@@ -128,9 +128,9 @@ final class FixtureTests: XCTestCase {
             let items = scans.map { Fixture.CartItem(barcode: $0.barcode, quantity: $0.times) }
             let cart = try fillCart(repo: repo, shop: shop, items: items, byBarcode: byBarcode)
             let lines = try repo.cartLines(cartId: cart.id)
-            XCTAssertEqual(try CheckoutCalculator.subtotal(lines: lines), expected.subtotalVnd, scenario.id)
-            XCTAssertEqual(Int(lines.reduce(Int64(0)) { $0 + $1.quantity }), expected.itemCount, scenario.id)
-            XCTAssertEqual(lines.count, expected.lineCount, scenario.id)
+            XCTAssertEqual(try CheckoutCalculator.subtotal(lines: lines), expected?.subtotalVnd, scenario.id)
+            XCTAssertEqual(Int(lines.reduce(Int64(0)) { $0 + $1.quantity }), expected?.itemCount, scenario.id)
+            XCTAssertEqual(lines.count, expected?.lineCount, scenario.id)
             return
         }
 
@@ -149,14 +149,14 @@ final class FixtureTests: XCTestCase {
 
         // Scenario lõi: barcode-leading-zeros / duplicate-barcode qua trường barcode.
         if let barcode = scenario.barcode {
-            if let storedAs = expected.storedAs {
+            if let storedAs = expected?.storedAs {
                 XCTAssertEqual(storedAs, barcode, scenario.id)
                 XCTAssertNotNil(try repo.lookupBarcode(shopId: shop.id, code: storedAs), scenario.id)
-                if let notEqualTo = expected.notEqualTo {
+                if let notEqualTo = expected?.notEqualTo {
                     XCTAssertNil(try repo.lookupBarcode(shopId: shop.id, code: notEqualTo), scenario.id)
                 }
             }
-            if expected.rejected == true {
+            if expected?.rejected == true {
                 XCTAssertThrowsError(try repo.createProduct(shopId: shop.id, name: "Hàng trùng mã",
                                                             priceVnd: 1000, barcode: barcode)) { error in
                     XCTAssertEqual((error as? DomainError)?.code, "DUPLICATE_BARCODE", scenario.id)
@@ -169,7 +169,7 @@ final class FixtureTests: XCTestCase {
         if let tendered = scenario.tenderedVnd {
             let cart = try fillStandardCart(repo: repo, shop: shop, byBarcode: byBarcode)
             let discount = scenario.discountVnd ?? 0
-            if expected.canSave == false {
+            if expected?.canSave == false {
                 XCTAssertThrowsError(try repo.checkout(shop: shop, deviceId: "test-device", cartId: cart.id,
                                                        discountVnd: discount, method: .cash,
                                                        cashReceivedVnd: tendered, sellerConfirmed: false,
@@ -184,8 +184,8 @@ final class FixtureTests: XCTestCase {
                                            discountVnd: discount, method: .cash,
                                            cashReceivedVnd: tendered, sellerConfirmed: false,
                                            enqueueOutbox: false)
-            XCTAssertEqual(detail.order.totalVnd, expected.totalVnd, scenario.id)
-            XCTAssertEqual(detail.order.changeVnd, expected.changeVnd, scenario.id)
+            XCTAssertEqual(detail.order.totalVnd, expected?.totalVnd, scenario.id)
+            XCTAssertEqual(detail.order.changeVnd, expected?.changeVnd, scenario.id)
             if scenario.id == "double-confirm" {
                 let replay = try repo.checkout(shop: shop, deviceId: "test-device", cartId: cart.id,
                                                discountVnd: discount, method: .cash,
@@ -193,7 +193,7 @@ final class FixtureTests: XCTestCase {
                                                enqueueOutbox: false)
                 XCTAssertEqual(replay.order.id, detail.order.id, scenario.id)
                 XCTAssertEqual(try repo.orderHistory(shopId: shop.id, deviceId: nil, limit: 10, offset: 0).count,
-                               expected.ordersCreated, scenario.id)
+                               expected?.ordersCreated, scenario.id)
             }
             return
         }
@@ -203,13 +203,13 @@ final class FixtureTests: XCTestCase {
             case "createProduct":
                 XCTAssertThrowsError(try repo.createProduct(shopId: shop.id, name: action.name ?? "x",
                                                             priceVnd: action.priceVnd ?? 0, barcode: action.barcode)) { error in
-                    XCTAssertEqual((error as? DomainError)?.code, expected.error, scenario.id)
+                    XCTAssertEqual((error as? DomainError)?.code, expected?.error, scenario.id)
                 }
                 return
             case "lookupBarcode":
                 let found = try repo.lookupBarcode(shopId: shop.id, code: action.barcode ?? "")
-                XCTAssertEqual(found != nil, expected.found, scenario.id)
-                XCTAssertEqual(found?.product.name, expected.productName, scenario.id)
+                XCTAssertEqual(found != nil, expected?.found, scenario.id)
+                XCTAssertEqual(found?.product.name, expected?.productName, scenario.id)
                 // "1" không được tìm thấy mã 000001 (giữ số 0 đầu, không ép kiểu số).
                 XCTAssertNil(try repo.lookupBarcode(shopId: shop.id, code: "1"), scenario.id)
                 return
@@ -234,7 +234,7 @@ final class FixtureTests: XCTestCase {
             let ack2 = try host.ingestOrderEvent(payload)
             XCTAssertEqual(ack1.orderId, ack2.orderId, scenario.id)
             let hostOrders = try host.orderHistory(shopId: shop.id, deviceId: nil, limit: 10, offset: 0)
-            XCTAssertEqual(hostOrders.count, expected.ordersOnHost, scenario.id)
+            XCTAssertEqual(hostOrders.count, expected?.ordersOnHost, scenario.id)
             return
         }
 
@@ -252,23 +252,23 @@ final class FixtureTests: XCTestCase {
                                    barcode: priceChange.barcode, isHidden: false)
             let lines = try repo.cartLines(cartId: cart.id)
             let line = try XCTUnwrap(lines.first(where: { $0.productId == item.product.id }))
-            XCTAssertEqual(line.unitPriceVndSnapshot, expected.cartUnitPriceVnd, scenario.id)
+            XCTAssertEqual(line.unitPriceVndSnapshot, expected?.cartUnitPriceVnd, scenario.id)
             XCTAssertEqual(needsPricePrompt(cartUnitPriceVnd: line.unitPriceVndSnapshot,
                                             catalogPriceVnd: priceChange.newPriceVnd),
-                           expected.promptBeforeApplyingNewPrice, scenario.id)
+                           expected?.promptBeforeApplyingNewPrice, scenario.id)
             return
         }
 
         let payment = try XCTUnwrap(scenario.payment)
         let method: PaymentMethod = payment.method == "transfer" ? .transfer : .cash
 
-        if expected.saved == false {
+        if expected?.saved == false {
             XCTAssertThrowsError(try repo.checkout(shop: shop, deviceId: "test-device", cartId: cart.id,
                                                    discountVnd: discount, method: method,
                                                    cashReceivedVnd: payment.cashReceivedVnd,
                                                    sellerConfirmed: payment.sellerConfirmed ?? false,
                                                    enqueueOutbox: false)) { error in
-                XCTAssertEqual((error as? DomainError)?.code, expected.error, scenario.id)
+                XCTAssertEqual((error as? DomainError)?.code, expected?.error, scenario.id)
             }
             let history = try repo.orderHistory(shopId: shop.id, deviceId: nil, limit: 10, offset: 0)
             XCTAssertTrue(history.isEmpty, "\(scenario.id): tiền thiếu không được lưu đơn")
@@ -280,9 +280,9 @@ final class FixtureTests: XCTestCase {
                                        cashReceivedVnd: payment.cashReceivedVnd,
                                        sellerConfirmed: payment.sellerConfirmed ?? false,
                                        enqueueOutbox: false)
-        XCTAssertEqual(detail.order.subtotalVnd, expected.subtotalVnd, scenario.id)
-        XCTAssertEqual(detail.order.totalVnd, expected.totalVnd, scenario.id)
-        XCTAssertEqual(detail.order.changeVnd, expected.changeVnd, scenario.id)
+        XCTAssertEqual(detail.order.subtotalVnd, expected?.subtotalVnd, scenario.id)
+        XCTAssertEqual(detail.order.totalVnd, expected?.totalVnd, scenario.id)
+        XCTAssertEqual(detail.order.changeVnd, expected?.changeVnd, scenario.id)
 
         if scenario.id == "double-tap-checkout" {
             // Xác nhận lần hai với cùng checkoutAttemptId: trả đơn cũ, không tạo thêm.
@@ -293,7 +293,7 @@ final class FixtureTests: XCTestCase {
                                            enqueueOutbox: false)
             XCTAssertEqual(replay.order.id, detail.order.id, scenario.id)
             let history = try repo.orderHistory(shopId: shop.id, deviceId: nil, limit: 10, offset: 0)
-            XCTAssertEqual(history.count, expected.ordersCreated, scenario.id)
+            XCTAssertEqual(history.count, expected?.ordersCreated, scenario.id)
         }
 
         if let cancel = scenario.thenCancel {
@@ -301,10 +301,10 @@ final class FixtureTests: XCTestCase {
                                  actorDeviceId: "owner-device", actorRole: .owner)
             let today = TimeUtil.businessDate(timezoneId: shop.timezone)
             let revenue = try repo.dayRevenue(shopId: shop.id, businessDate: today)
-            XCTAssertEqual(revenue.revenueVnd, expected.revenueContributionVnd, scenario.id)
+            XCTAssertEqual(revenue.revenueVnd, expected?.revenueContributionVnd, scenario.id)
             let history = try repo.orderHistory(shopId: shop.id, deviceId: nil, limit: 10, offset: 0)
-            XCTAssertEqual(history.contains(where: { $0.id == detail.order.id }), expected.orderVisibleInHistory, scenario.id)
-            XCTAssertEqual(history.first(where: { $0.id == detail.order.id })?.status.rawValue, expected.status, scenario.id)
+            XCTAssertEqual(history.contains(where: { $0.id == detail.order.id }), expected?.orderVisibleInHistory, scenario.id)
+            XCTAssertEqual(history.first(where: { $0.id == detail.order.id })?.status.rawValue, expected?.status, scenario.id)
         }
     }
 
