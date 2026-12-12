@@ -238,6 +238,22 @@ final class FixtureTests: XCTestCase {
             return
         }
 
+        if scenario.id == "double-confirm" {
+            // Fixture lõi không kèm cart/tendered: dùng giỏ chuẩn, xác nhận 2 lần
+            // cùng checkoutAttemptId → đúng 1 đơn.
+            let cart = try fillStandardCart(repo: repo, shop: shop, byBarcode: byBarcode)
+            let detail = try repo.checkout(shop: shop, deviceId: "test-device", cartId: cart.id,
+                                           discountVnd: 0, method: .cash, cashReceivedVnd: 100000,
+                                           sellerConfirmed: false, enqueueOutbox: false)
+            let replay = try repo.checkout(shop: shop, deviceId: "test-device", cartId: cart.id,
+                                           discountVnd: 0, method: .cash, cashReceivedVnd: 100000,
+                                           sellerConfirmed: false, enqueueOutbox: false)
+            XCTAssertEqual(replay.order.id, detail.order.id, scenario.id)
+            XCTAssertEqual(try repo.orderHistory(shopId: shop.id, deviceId: nil, limit: 10, offset: 0).count,
+                           expected?.ordersCreated, scenario.id)
+            return
+        }
+
         guard let cartItems = scenario.cart else {
             XCTFail("Scenario \(scenario.id) thiếu cart/action")
             return
@@ -280,9 +296,21 @@ final class FixtureTests: XCTestCase {
                                        cashReceivedVnd: payment.cashReceivedVnd,
                                        sellerConfirmed: payment.sellerConfirmed ?? false,
                                        enqueueOutbox: false)
-        XCTAssertEqual(detail.order.subtotalVnd, expected?.subtotalVnd, scenario.id)
-        XCTAssertEqual(detail.order.totalVnd, expected?.totalVnd, scenario.id)
-        XCTAssertEqual(detail.order.changeVnd, expected?.changeVnd, scenario.id)
+        // Chỉ khẳng định các trường fixture có khai báo (vd cancel-excluded-from-revenue
+        // chỉ khai báo doanh thu/trạng thái, không khai báo subtotal/total/change).
+        if let subtotal = expected?.subtotalVnd {
+            XCTAssertEqual(detail.order.subtotalVnd, subtotal, scenario.id)
+        }
+        if let total = expected?.totalVnd {
+            XCTAssertEqual(detail.order.totalVnd, total, scenario.id)
+        }
+        if method == .cash {
+            if let change = expected?.changeVnd {
+                XCTAssertEqual(detail.order.changeVnd, change, scenario.id)
+            }
+        } else {
+            XCTAssertNil(detail.order.changeVnd, scenario.id)
+        }
 
         if scenario.id == "double-tap-checkout" {
             // Xác nhận lần hai với cùng checkoutAttemptId: trả đơn cũ, không tạo thêm.
