@@ -144,7 +144,7 @@ public final class AppStore {
 
     public func addProduct(name: String, priceVnd: Int64, barcode: String) throws {
         guard let shop else { throw StoreError.shopNotFound }
-        try database.addProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: barcode)
+        _ = try database.addProduct(shopId: shop.id, name: name, priceVnd: priceVnd, barcode: barcode)
         refreshProducts()
     }
 

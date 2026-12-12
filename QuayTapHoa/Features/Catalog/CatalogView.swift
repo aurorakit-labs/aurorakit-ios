@@ -12,7 +12,10 @@ public struct CatalogView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            SearchField("Tìm theo tên hoặc mã", text: $store.searchQuery)
+            SearchField("Tìm theo tên hoặc mã", text: Binding(
+                get: { store.searchQuery },
+                set: { store.searchQuery = $0 }
+            ))
                 .padding(.horizontal, Space.s16)
                 .padding(.top, Space.s12)
                 .onChange(of: store.searchQuery) { _, _ in store.refreshProducts() }

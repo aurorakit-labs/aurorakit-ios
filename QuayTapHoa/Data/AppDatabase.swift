@@ -280,7 +280,7 @@ public final class AppDatabase {
     }
 
     public func setCartLineQuantity(lineId: String, quantity: Int) throws {
-        try dbQueue.write { db in
+        _ = try dbQueue.write { db in
             if quantity <= 0 {
                 try CartLine.filter(Column("id") == lineId).deleteAll(db)
             } else {
@@ -290,14 +290,14 @@ public final class AppDatabase {
     }
 
     public func clearCart(cartId: String) throws {
-        try dbQueue.write { db in
+        _ = try dbQueue.write { db in
             try CartLine.filter(Column("cartId") == cartId).deleteAll(db)
             try Cart.filter(Column("id") == cartId).updateAll(db, Column("discountVnd").set(to: 0))
         }
     }
 
     public func setCartDiscount(cartId: String, discount: Int64) throws {
-        try dbQueue.write { db in
+        _ = try dbQueue.write { db in
             try Cart.filter(Column("id") == cartId).updateAll(db, Column("discountVnd").set(to: discount))
         }
     }

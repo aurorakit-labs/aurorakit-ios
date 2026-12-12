@@ -33,7 +33,10 @@ public struct RootView: View {
                     sidebarSelection = newValue
                 }
             } else {
-                TabView(selection: $store.selectedTab) {
+                TabView(selection: Binding(
+                    get: { store.selectedTab },
+                    set: { store.selectedTab = $0 }
+                )) {
                     NavigationStack { DashboardView() }
                         .tabItem { Label("Trang chủ", systemImage: "house.fill") }
                         .tag(AppStore.Tab.home)
