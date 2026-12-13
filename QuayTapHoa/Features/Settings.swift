@@ -394,21 +394,28 @@ struct ShopProfileView: View {
 struct PaymentAccountView: View {
     @Environment(AppStore.self) private var store
     @State private var selectedBin = VietQRBanks.common.first?.bin ?? "970436"
-    @State private var bankName = VietQRBanks.common.first?.name ?? "Vietcombank"
+    @State private var useCustomBank = false
+    @State private var customBankName = ""
     @State private var customBin = ""
     @State private var accountNumber = ""
     @State private var accountName = ""
     @State private var enabled = true
     @State private var message: String?
     @State private var errorText: String?
+    @State private var showBankPicker = false
 
     private var effectiveBin: String {
-        customBin.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? selectedBin : customBin.trimmingCharacters(in: .whitespacesAndNewlines)
+        useCustomBank ? customBin.trimmingCharacters(in: .whitespacesAndNewlines) : selectedBin
+    }
+
+    private var effectiveBankName: String {
+        useCustomBank ? customBankName.trimmingCharacters(in: .whitespacesAndNewlines)
+                      : (VietQRBanks.bank(bin: selectedBin)?.name ?? "")
     }
 
     private var previewConfig: PaymentAccountConfig? {
         guard let shop = store.currentShop else { return nil }
-        let config = PaymentAccountConfig(shopId: shop.id, bankBin: effectiveBin, bankName: bankName,
+        let config = PaymentAccountConfig(shopId: shop.id, bankBin: effectiveBin, bankName: effectiveBankName,
                                           accountNumber: accountNumber, accountName: accountName,
                                           enabled: enabled).normalized
         return (try? config.validate()) != nil ? config : nil
@@ -421,18 +428,37 @@ struct PaymentAccountView: View {
                     .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
             }
             Section("Tài khoản nhận tiền") {
-                Picker("Ngân hàng", selection: $selectedBin) {
-                    ForEach(VietQRBanks.common) { bank in
-                        Text(bank.name).tag(bank.bin)
+                Button {
+                    showBankPicker = true
+                } label: {
+                    HStack(spacing: AppTheme.space12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ngân hàng").font(.body).foregroundStyle(AppTheme.palette.textPrimary)
+                            Text(useCustomBank
+                                 ? (customBankName.isEmpty ? "Ngân hàng khác (nhập mã BIN)" : customBankName)
+                                 : effectiveBankName)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.palette.selectedText)
+                            if !effectiveBin.isEmpty {
+                                Text("Mã BIN \(effectiveBin)").font(.caption.monospaced())
+                                    .foregroundStyle(AppTheme.palette.textSecondary)
+                            }
+                        }
+                        Spacer()
+                        Text("Đổi ngân hàng").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.palette.selectedText)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption)
+                            .foregroundStyle(AppTheme.palette.textSecondary)
                     }
+                    .frame(minHeight: AppTheme.minTouch)
                 }
-                .onChange(of: selectedBin) { _, newValue in
-                    if let bank = VietQRBanks.bank(bin: newValue) { bankName = bank.name }
-                    customBin = ""
+                .accessibilityLabel("Chọn ngân hàng nhận tiền, hiện tại \(effectiveBankName)")
+                if useCustomBank {
+                    TextField("Tên ngân hàng", text: $customBankName)
+                    TextField("Mã BIN (6 chữ số)", text: $customBin)
+                        .keyboardType(.numberPad)
+                    Text("Mã BIN là mã 6 chữ số định danh ngân hàng trong hệ thống VietQR/NAPAS, app dùng mã này để tạo QR đúng ngân hàng nhận. Chỉ cần nhập khi ngân hàng của bạn không có trong danh sách — tra mã BIN của ngân hàng trên trang NAPAS hoặc hỏi ngân hàng.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 }
-                TextField("Tên ngân hàng", text: $bankName)
-                TextField("Mã BIN tùy chỉnh (nếu ngân hàng chưa có trong danh sách)", text: $customBin)
-                    .keyboardType(.numberPad)
                 TextField("Số tài khoản", text: $accountNumber)
                     .keyboardType(.asciiCapable)
                     .textInputAutocapitalization(.characters)
@@ -485,13 +511,32 @@ struct PaymentAccountView: View {
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Thanh toán VietQR")
         .onAppear(perform: load)
+        .sheet(isPresented: $showBankPicker) {
+            NavigationStack {
+                BankPickerView(selectedBin: useCustomBank ? nil : selectedBin) { choice in
+                    switch choice {
+                    case .listed(let bank):
+                        useCustomBank = false
+                        selectedBin = bank.bin
+                    case .custom:
+                        useCustomBank = true
+                    }
+                    showBankPicker = false
+                }
+            }
+        }
     }
 
     private func load() {
         guard let config = store.paymentAccount else { return }
-        selectedBin = VietQRBanks.bank(bin: config.bankBin)?.bin ?? selectedBin
-        customBin = VietQRBanks.bank(bin: config.bankBin) == nil ? config.bankBin : ""
-        bankName = config.bankName
+        if let bank = VietQRBanks.bank(bin: config.bankBin) {
+            useCustomBank = false
+            selectedBin = bank.bin
+        } else {
+            useCustomBank = true
+            customBin = config.bankBin
+            customBankName = config.bankName
+        }
         accountNumber = config.accountNumber
         accountName = config.accountName
         enabled = config.enabled
@@ -502,7 +547,7 @@ struct PaymentAccountView: View {
         errorText = nil
         message = nil
         do {
-            let config = PaymentAccountConfig(shopId: shop.id, bankBin: effectiveBin, bankName: bankName,
+            let config = PaymentAccountConfig(shopId: shop.id, bankBin: effectiveBin, bankName: effectiveBankName,
                                               accountNumber: accountNumber, accountName: accountName,
                                               enabled: enabled)
             try store.savePaymentAccount(config)
@@ -527,6 +572,72 @@ struct PaymentAccountView: View {
             errorText = error.userMessage
         } catch {
             errorText = "Không xóa được cấu hình VietQR. Hãy thử lại."
+        }
+    }
+}
+
+/// Danh sách chọn ngân hàng nhận VietQR: tìm theo tên, hiện kèm mã BIN để đối chiếu.
+struct BankPickerView: View {
+    enum Choice {
+        case listed(BankInfo)
+        case custom
+    }
+
+    var selectedBin: String?
+    var onSelect: (Choice) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
+
+    private var filteredBanks: [BankInfo] {
+        let query = searchText.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return VietQRBanks.common }
+        return VietQRBanks.common.filter {
+            $0.shortName.lowercased().contains(query) || $0.fullName.lowercased().contains(query) || $0.bin.contains(query)
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(filteredBanks) { bank in
+                    Button {
+                        onSelect(.listed(bank))
+                    } label: {
+                        HStack(spacing: AppTheme.space12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(bank.shortName).font(.body.weight(.medium))
+                                    .foregroundStyle(AppTheme.palette.textPrimary)
+                                Text("\(bank.fullName) · BIN \(bank.bin)")
+                                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                            }
+                            Spacer()
+                            if bank.bin == selectedBin {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(AppTheme.palette.primaryButton)
+                            }
+                        }
+                        .frame(minHeight: AppTheme.minTouch)
+                    }
+                }
+            }
+            Section {
+                Button {
+                    onSelect(.custom)
+                } label: {
+                    Label("Ngân hàng khác (nhập mã BIN)", systemImage: "building.columns")
+                        .frame(minHeight: AppTheme.minTouch)
+                }
+            } footer: {
+                Text("Mã BIN là mã 6 chữ số định danh ngân hàng trong hệ thống VietQR. Ngân hàng trong danh sách đã có sẵn mã BIN, bạn không cần nhập.")
+            }
+        }
+        .searchable(text: $searchText, prompt: "Tìm ngân hàng")
+        .navigationTitle("Chọn ngân hàng")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Đóng") { dismiss() }
+            }
         }
     }
 }

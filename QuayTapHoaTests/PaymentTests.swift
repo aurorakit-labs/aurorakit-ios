@@ -127,4 +127,33 @@ final class PaymentTests: XCTestCase {
             XCTAssertTrue(lines.contains { $0.contains(code) })
         }
     }
+
+    /// Ảnh raster in nhiệt phải đúng số điểm của khổ giấy (576 cho 80mm, 384 cho 58mm),
+    /// không bị phóng theo tỉ lệ màn hình — nếu không máy in sẽ cắt mất mép phải.
+    func testReceiptBitmapMatchesPaperDots() {
+        let code = OrderCode.make(businessDate: "2026-12-12", counterCode: "Q01", dailySequence: 1)
+        let order = Order(shopId: "s1", deviceId: "d1", receiptNumber: 1, orderCode: code,
+                          counterCode: "Q01", dailySequence: 1, subtotalVnd: 57_500,
+                          discountVnd: 0, totalVnd: 57_500, paymentMethod: .cash,
+                          cashReceivedVnd: 100_000, changeVnd: 42_500,
+                          checkoutAttemptId: "a3", createdAtUtc: 1_765_570_000_000, businessDate: "2026-12-12")
+        let receipt = Receipt(shopName: "Tạp hóa Minh Anh", shopTimezone: "Asia/Ho_Chi_Minh",
+                              order: order,
+                              lines: [OrderLine(orderId: order.id, productId: "p1",
+                                                productNameSnapshot: "Mì Hảo Hảo", barcodeSnapshot: "000001",
+                                                unitPriceVnd: 4_500, quantity: 5, lineTotalVnd: 22_500)])
+        XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80).cgImage?.width, 576)
+        XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 58).cgImage?.width, 384)
+    }
+
+    /// Lọc thiết bị Bluetooth: máy in hiện mặc định, MacBook/tai nghe/thiết bị không tên bị ẩn.
+    func testBLEPrinterFilter() {
+        XCTAssertTrue(BLEPrinterTransport.isLikelyPrinter(name: "XP-80C", advertisementData: [:]))
+        XCTAssertTrue(BLEPrinterTransport.isLikelyPrinter(name: "Printer_1234", advertisementData: [:]))
+        XCTAssertTrue(BLEPrinterTransport.isLikelyPrinter(name: "MTP-2", advertisementData: [:]))
+        XCTAssertFalse(BLEPrinterTransport.isLikelyPrinter(name: "MacBook Pro của Tuấn", advertisementData: [:]))
+        XCTAssertFalse(BLEPrinterTransport.isLikelyPrinter(name: "AirPods", advertisementData: [:]))
+        XCTAssertFalse(BLEPrinterTransport.isLikelyPrinter(name: nil, advertisementData: [:]))
+        XCTAssertFalse(BLEPrinterTransport.isLikelyPrinter(name: "", advertisementData: [:]))
+    }
 }

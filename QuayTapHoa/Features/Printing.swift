@@ -11,12 +11,10 @@ struct PrintersView: View {
     var body: some View {
         List {
             if profiles.isEmpty {
+                // Chỉ một nút "Tìm máy in" ở section dưới; trạng thái trống không lặp lại nút.
                 EmptyStateView(systemImage: "printer",
                                title: "Chưa có máy in",
-                               message: "Kết nối máy in nhiệt Bluetooth 58mm hoặc 80mm để in phiếu bán hàng. Bạn vẫn chia sẻ phiếu dạng PDF khi chưa có máy in.",
-                               buttonTitle: "Tìm máy in") {
-                    showDiscovery = true
-                }
+                               message: "Kết nối máy in nhiệt Bluetooth 58mm hoặc 80mm để in phiếu bán hàng. Bạn vẫn chia sẻ phiếu dạng PDF khi chưa có máy in.")
                 .listRowBackground(Color.clear)
             }
             ForEach(profiles) { profile in
@@ -98,10 +96,37 @@ struct PrintersView: View {
 struct PrinterDiscoveryView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var foundBLE: [(identifier: String, name: String)] = []
+    @State private var foundBLE: [(identifier: String, name: String, likelyPrinter: Bool)] = []
     @State private var foundLAN: [DiscoveredLANPrinter] = []
     @State private var bluetoothState: CBManagerState = .unknown
     @State private var selectedProfile: PrinterProfile?
+    @State private var showOtherDevices = false
+
+    private var likelyPrinters: [(identifier: String, name: String, likelyPrinter: Bool)] {
+        foundBLE.filter(\.likelyPrinter)
+    }
+    private var otherDevices: [(identifier: String, name: String, likelyPrinter: Bool)] {
+        foundBLE.filter { !$0.likelyPrinter }
+    }
+
+    @ViewBuilder
+    private func bleRow(_ printer: (identifier: String, name: String, likelyPrinter: Bool)) -> some View {
+        Button {
+            selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                             displayName: printer.name,
+                                             peripheralIdentifier: printer.identifier)
+        } label: {
+            HStack(spacing: AppTheme.space12) {
+                Image(systemName: printer.likelyPrinter ? "printer.fill" : "dot.radiowaves.left.and.right")
+                    .foregroundStyle(AppTheme.palette.primaryButton)
+                Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
+                Spacer()
+                StatusBadge(text: "BLE", systemImage: "dot.radiowaves.left.and.right", color: AppTheme.palette.selectedText)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            }
+            .frame(minHeight: AppTheme.minTouch)
+        }
+    }
 
     var body: some View {
         List {
@@ -130,26 +155,32 @@ struct PrinterDiscoveryView: View {
                 }
             }
             Section("Máy in Bluetooth") {
-                if foundBLE.isEmpty {
-                    Text("Chưa thấy máy in Bluetooth nào. Kiểm tra máy in đã bật và chưa kết nối với máy khác.")
+                if likelyPrinters.isEmpty {
+                    Text(otherDevices.isEmpty
+                         ? "Chưa thấy máy in Bluetooth nào. Kiểm tra máy in đã bật và chưa kết nối với máy khác."
+                         : "Chưa thấy thiết bị nào giống máy in. Nếu máy in của bạn có tên lạ, bật \"Hiện thiết bị khác\" ở dưới để tìm trong mọi thiết bị Bluetooth gần đây.")
                         .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
                 }
-                ForEach(foundBLE, id: \.identifier) { printer in
-                    Button {
-                        selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                                         displayName: printer.name,
-                                                         peripheralIdentifier: printer.identifier)
-                    } label: {
-                        HStack(spacing: AppTheme.space12) {
-                            Image(systemName: "printer.fill").foregroundStyle(AppTheme.palette.primaryButton)
-                            Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
-                            Spacer()
-                            StatusBadge(text: "BLE", systemImage: "dot.radiowaves.left.and.right", color: AppTheme.palette.selectedText)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                        }
-                        .frame(minHeight: AppTheme.minTouch)
+                ForEach(likelyPrinters, id: \.identifier) { printer in
+                    bleRow(printer)
+                }
+            }
+            Section {
+                Toggle("Hiện thiết bị Bluetooth khác", isOn: $showOtherDevices)
+                    .frame(minHeight: AppTheme.minTouch)
+                if showOtherDevices {
+                    if otherDevices.isEmpty {
+                        Text("Chưa thấy thiết bị Bluetooth nào khác quanh đây.")
+                            .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                    ForEach(otherDevices, id: \.identifier) { printer in
+                        bleRow(printer)
                     }
                 }
+            } header: {
+                Text("Thiết bị khác")
+            } footer: {
+                Text("App chỉ hiện mặc định thiết bị quảng bá dịch vụ máy in hoặc có tên giống máy in, để MacBook, tai nghe, điện thoại không lẫn vào danh sách. Chỉ chọn thiết bị khác khi bạn chắc chắn đó là máy in.")
             }
             Section("Máy in mạng LAN") {
                 if foundLAN.isEmpty {
@@ -208,9 +239,9 @@ struct PrinterDiscoveryView: View {
         .onAppear {
             bluetoothState = store.printService.bluetoothState
             store.printService.startUnifiedDiscovery(
-                onBLEFound: { identifier, name in
+                onBLEFound: { identifier, name, likelyPrinter in
                     if !foundBLE.contains(where: { $0.identifier == identifier }) {
-                        foundBLE.append((identifier, name))
+                        foundBLE.append((identifier, name, likelyPrinter))
                     }
                     bluetoothState = store.printService.bluetoothState
                 },

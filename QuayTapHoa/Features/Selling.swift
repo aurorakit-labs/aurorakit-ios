@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// Luồng bán lõi: S08 Quét → S09 Giỏ → S10 Thanh toán → S11 Bill → Đơn mới.
+/// Luồng bán lõi: S08 Quét → S09 Giỏ → S10 Thanh toán → S11 Bill → Đơn mới hoặc về Trang chủ.
 struct SellingFlowView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// Đóng luồng bán và về tab Trang chủ (RootView cấp).
+    var onGoHome: () -> Void = {}
     @State private var path: [Step] = []
     @State private var discountVnd: Int64 = 0
     @State private var receipt: Receipt?
@@ -31,10 +33,13 @@ struct SellingFlowView: View {
                         }
                     case .bill(let orderId):
                         if let resolved = receipt?.order.id == orderId ? receipt : (try? store.receipt(for: orderId)) {
-                            BillView(receipt: resolved) {
+                            BillView(receipt: resolved, onNewOrder: {
                                 discountVnd = 0
                                 path.removeAll()
-                            }
+                            }, onGoHome: {
+                                discountVnd = 0
+                                onGoHome()
+                            })
                         } else {
                             EmptyStateView(systemImage: "receipt", title: "Chưa có phiếu",
                                            message: "Hoàn tất thanh toán để xem phiếu bán hàng.")
@@ -675,6 +680,8 @@ struct BillView: View {
     @Environment(AppStore.self) private var store
     var receipt: Receipt
     var onNewOrder: (() -> Void)? = nil
+    /// Về tab Trang chủ, đóng hẳn luồng bán (chỉ có trong luồng bán).
+    var onGoHome: (() -> Void)? = nil
     @State private var printJob: PrintJob?
     @State private var isPrinting = false
     @State private var isPreparingShare = false
@@ -705,7 +712,10 @@ struct BillView: View {
                         .disabled(isPreparingShare)
                     }
                     if let onNewOrder {
-                        SecondaryButton(title: "Đơn mới", systemImage: "plus.circle.fill", action: onNewOrder)
+                        PrimaryButton(title: "Đơn mới", systemImage: "plus.circle.fill", action: onNewOrder)
+                    }
+                    if let onGoHome {
+                        SecondaryButton(title: "Về trang chủ", systemImage: "house.fill", action: onGoHome)
                     }
                 }
             }
