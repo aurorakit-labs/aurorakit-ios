@@ -225,6 +225,15 @@ final class AppStore {
         reloadProducts(includeHidden: true)
     }
 
+    /// Nhập sản phẩm theo lô từ file CSV mẫu (chủ quầy). Trả kết quả để màn hình báo lại.
+    func importProducts(rows: [BulkProductRow], updateExisting: Bool) throws -> StoreRepository.BulkImportOutcome {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        guard !isStaff else { throw DomainError.permissionDenied }
+        let outcome = try repo.bulkImportProducts(shopId: shop.id, rows: rows, updateExisting: updateExisting)
+        reloadProducts(includeHidden: true)
+        return outcome
+    }
+
     // MARK: - Giỏ (S08, S09)
 
     func reloadCart() {
@@ -497,17 +506,73 @@ final class AppStore {
         await printService.print(receipt: receipt, profile: profile)
     }
 
-    func printPaymentSlip(discountVnd: Int64, customerName: String?, customerPhone: String?,
-                          customerNote: String?) async throws -> PrintJob? {
-        guard let profile = defaultPrinterProfile() else { return nil }
-        let slip = try paymentSlipReceipt(discountVnd: discountVnd, customerName: customerName,
-                                          customerPhone: customerPhone, customerNote: customerNote)
-        return await printService.printPaymentSlip(receipt: slip, profile: profile)
+    /// In với ưu tiên máy dùng gần nhất: máy ưu tiên lỗi trước khi gửi dữ liệu
+    /// (không thấy máy/kết nối thất bại/hết giờ kết nối) thì tự thử máy tiếp theo;
+    /// lỗi chưa rõ kết quả (có thể đã in một phần) thì dừng ngay để không in trùng hai máy.
+    func printReceiptWithFallback(_ receipt: Receipt) async -> PrintJob? {
+        let candidates = printerCandidates()
+        guard !candidates.isEmpty else { return nil }
+        var lastJob: PrintJob?
+        for profile in candidates {
+            let job = await printService.print(receipt: receipt, profile: profile)
+            lastJob = job
+            switch job.status {
+            case .sent:
+                rememberLastUsedPrinter(profile)
+                return job
+            case .unknown:
+                return job
+            case .failed, .queued, .sending:
+                continue
+            }
+        }
+        return lastJob
     }
 
+    func printPaymentSlip(discountVnd: Int64, customerName: String?, customerPhone: String?,
+                          customerNote: String?) async throws -> PrintJob? {
+        guard defaultPrinterProfile() != nil else { return nil }
+        let slip = try paymentSlipReceipt(discountVnd: discountVnd, customerName: customerName,
+                                          customerPhone: customerPhone, customerNote: customerNote)
+        return await printReceiptWithFallback(slip)
+    }
+
+    /// Máy in mặc định: máy in thành công gần nhất của shop, chưa có thì máy đầu danh sách.
+    /// Hồ sơ kết nối (Bluetooth/LAN) đã lưu trong DB nên kết nối một lần là dùng mãi.
     func defaultPrinterProfile() -> PrinterProfile? {
-        guard let shop = currentShop else { return nil }
-        return (try? repo.printerProfiles(shopId: shop.id))?.first
+        printerCandidates().first
+    }
+
+    func printerCandidates() -> [PrinterProfile] {
+        guard let shop = currentShop,
+              let profiles = try? repo.printerProfiles(shopId: shop.id), !profiles.isEmpty else { return [] }
+        let lastUsedId = UserDefaults.standard.string(forKey: "lastUsedPrinter.\(shop.id)")
+        return Self.orderedPrinterCandidates(profiles: profiles, lastUsedId: lastUsedId)
+    }
+
+    /// Thứ tự thử máy in: máy dùng gần nhất trước, rồi các máy thật, giả lập xuống cuối
+    /// để phiếu thật không lặng lẽ rơi vào phần mềm giả lập khi vẫn còn máy in thật.
+    nonisolated static func orderedPrinterCandidates(profiles: [PrinterProfile], lastUsedId: String?) -> [PrinterProfile] {
+        let preferred = lastUsedId.flatMap { id in profiles.first(where: { $0.id == id }) }
+        let rest = profiles.filter { $0.id != preferred?.id }
+        let orderedRest = rest.filter { !$0.isEmulator } + rest.filter { $0.isEmulator }
+        return (preferred.map { [$0] } ?? []) + orderedRest
+    }
+
+    func rememberLastUsedPrinter(_ profile: PrinterProfile) {
+        UserDefaults.standard.set(profile.id, forKey: "lastUsedPrinter.\(profile.shopId)")
+    }
+
+    func printerName(profileId: String?) -> String? {
+        guard let profileId, let shop = currentShop else { return nil }
+        return (try? repo.printerProfiles(shopId: shop.id))?.first(where: { $0.id == profileId })?.displayName
+    }
+
+    /// Đơn cho xuất báo cáo: chủ quầy xuất mọi quầy, nhân viên chỉ đơn của thiết bị mình.
+    func ordersForExport(fromBusinessDate: String, toBusinessDate: String) throws -> [OrderDetail] {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        return try repo.ordersForExport(shopId: shop.id, deviceId: isStaff ? deviceId : nil,
+                                        fromBusinessDate: fromBusinessDate, toBusinessDate: toBusinessDate)
     }
 
     // MARK: - Deep link widget

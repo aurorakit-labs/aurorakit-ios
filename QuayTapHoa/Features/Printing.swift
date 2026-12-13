@@ -114,6 +114,7 @@ struct PrinterDiscoveryView: View {
         Button {
             selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
                                              displayName: printer.name,
+                                             paperWidthMm: PrinterProfile.inferredPaperWidthMm(name: printer.name, transport: "ble"),
                                              peripheralIdentifier: printer.identifier)
         } label: {
             HStack(spacing: AppTheme.space12) {
@@ -191,6 +192,7 @@ struct PrinterDiscoveryView: View {
                     Button {
                         selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
                                                          displayName: printer.name,
+                                                         paperWidthMm: PrinterProfile.inferredPaperWidthMm(name: printer.name, transport: "lan"),
                                                          transport: "lan", host: printer.host, port: printer.port)
                     } label: {
                         HStack(spacing: AppTheme.space12) {
@@ -211,7 +213,7 @@ struct PrinterDiscoveryView: View {
             Section {
                 Button {
                     selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                                     displayName: "Máy in LAN",
+                                                     displayName: "Máy in LAN", paperWidthMm: 80,
                                                      transport: "lan", host: "", port: 9100)
                 } label: {
                     Label("Nhập IP máy in thủ công", systemImage: "keyboard")
@@ -219,7 +221,7 @@ struct PrinterDiscoveryView: View {
                 }
                 Button {
                     selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                                     displayName: "Giả lập ESC/POS trên máy tính",
+                                                     displayName: "Giả lập ESC/POS trên máy tính", paperWidthMm: 80,
                                                      transport: "lan", host: PrintersView.defaultEmulatorHost,
                                                      port: 9100, isEmulator: true)
                 } label: {
@@ -303,6 +305,8 @@ struct PrinterConfigView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(minHeight: AppTheme.minTouch)
+                Text("Khổ giấy phải khớp máy in thì phiếu mới fit trọn: XP-Q200, POS-58, MTP-2 là 58mm; XP-80C, POS-80 là 80mm. Phiếu in thử có thước căn mép ở đầu — vạch nào bị cắt khỏi giấy thì đổi khổ giấy rồi in thử lại.")
+                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 Picker("Tiếng Việt", selection: $profile.encodingFallback) {
                     Text("Bitmap (khuyên dùng)").tag("bitmap")
                     Text("Chữ gốc máy in").tag("native")
@@ -338,7 +342,11 @@ struct PrinterConfigView: View {
             }
             Section {
                 PrimaryButton(title: isNew ? "Lưu máy in" : "Lưu cấu hình", systemImage: "checkmark.circle.fill") {
-                    try? store.repo.savePrinterProfile(profile)
+                    do {
+                        try store.repo.savePrinterProfile(profile)
+                        // Máy vừa lưu là máy người dùng chọn dùng: ưu tiên kết nối lại máy này lần sau.
+                        store.rememberLastUsedPrinter(profile)
+                    } catch {}
                     dismiss()
                 }
                 .listRowInsets(EdgeInsets())
@@ -360,7 +368,9 @@ struct PrinterConfigView: View {
             switch result {
             case .success:
                 testSuccess = true
-                testResult = "Đã gửi dữ liệu in thử. Kiểm tra phiếu có đủ mã đơn, số tiền, QR và tiếng Việt không."
+                // In thử thành công nghĩa là máy này dùng được: ghi nhớ để ưu tiên lần in thật sau.
+                store.rememberLastUsedPrinter(profile)
+                testResult = "Đã gửi dữ liệu in thử. Kiểm tra phiếu có đủ mã đơn, số tiền, chữ chìm ĐÃ THANH TOÁN và tiếng Việt không."
             case .failure(let error):
                 testSuccess = false
                 testResult = error.userMessage(profile: profile)

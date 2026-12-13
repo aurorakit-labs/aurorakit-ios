@@ -93,9 +93,11 @@ enum ReceiptLayout {
             if let accountName = receipt.order.paymentAccountName, !accountName.isEmpty { blocks.append(.row("Chủ tài khoản", accountName, .body)) }
             if let last4 = receipt.order.paymentAccountLast4, !last4.isEmpty { blocks.append(.row("Tài khoản nhận", "••••\(last4)", .body)) }
             blocks.append(.wrapped("Nội dung chuyển khoản: \(receipt.order.paymentReference ?? receipt.order.displayOrderCode)", .body))
-            if let payload = receipt.order.vietQrPayload, !payload.isEmpty {
+            // QR chỉ in trên phiếu chưa thanh toán để khách quét trả tiền.
+            // Đơn đã thanh toán in watermark "ĐÃ THANH TOÁN" thay cho QR (domain-v1 §19.4).
+            if receipt.isPaymentSlip, let payload = receipt.order.vietQrPayload, !payload.isEmpty {
                 blocks.append(.qr(payload))
-                blocks.append(.center(receipt.isPaymentSlip ? "Quét VietQR để thanh toán" : "VietQR của đơn này", .small))
+                blocks.append(.center("Quét VietQR để thanh toán", .small))
                 blocks.append(.center("Số tiền: \(Money.format(receipt.order.totalVnd))", .small))
             }
         }
@@ -142,6 +144,12 @@ enum ReceiptLayout {
         return lines.isEmpty ? [""] : lines
     }
 
+    /// Hàng nhãn/giá trị xếp chồng khi giá trị phải chiếm quá nửa chiều rộng nội dung,
+    /// để nhãn không bị ép và không nội dung nào chạm mép giấy ở mọi khổ 58/80mm.
+    static func rowStacks(rightWidth: CGFloat, contentWidth: CGFloat) -> Bool {
+        rightWidth > contentWidth * 0.52
+    }
+
     static func height(blocks: [ReceiptLayoutBlock], metrics: ReceiptLayoutMetrics) -> CGFloat {
         var height: CGFloat = metrics.padding * 2
         let contentWidth = metrics.width - metrics.padding * 2
@@ -152,7 +160,7 @@ enum ReceiptLayout {
             case .row(let left, let right, let style):
                 let font = metrics.font(style)
                 let rightWidth = (right as NSString).size(withAttributes: [.font: font]).width
-                if rightWidth + 12 + 90 > contentWidth {
+                if rowStacks(rightWidth: rightWidth, contentWidth: contentWidth) {
                     // Giá trị phải quá dài: xếp chồng, nhãn trước rồi giá trị xuống dòng căn phải.
                     let count = wrappedLines(left, font: font, maxWidth: contentWidth).count
                         + wrappedLines(right, font: font, maxWidth: contentWidth).count
@@ -172,9 +180,33 @@ enum ReceiptLayout {
         return height
     }
 
-    static func draw(blocks: [ReceiptLayoutBlock], metrics: ReceiptLayoutMetrics) {
+    /// Chữ chìm trên phiếu đã chốt: đơn đã thanh toán "ĐÃ THANH TOÁN", đơn hủy "ĐÃ HỦY".
+    /// Phiếu thanh toán chưa thanh toán không có chữ chìm — nơi đó hiện QR để khách quét.
+    static func watermarkText(receipt: Receipt) -> String? {
+        if receipt.isPaymentSlip { return nil }
+        return receipt.order.status == .cancelled ? "ĐÃ HỦY" : "ĐÃ THANH TOÁN"
+    }
+
+    static func draw(blocks: [ReceiptLayoutBlock], metrics: ReceiptLayoutMetrics, watermark: String? = nil) {
         let contentWidth = metrics.width - metrics.padding * 2
         var y = metrics.padding
+        if let watermark, let context = UIGraphicsGetCurrentContext() {
+            // Chữ chìm chéo vẽ trước, nằm dưới chữ chính: xám nhạt nên trên giấy nhiệt
+            // raster dithering biến thành chấm mờ, đọc được mà không che nội dung.
+            let totalHeight = height(blocks: blocks, metrics: metrics)
+            context.saveGState()
+            context.translateBy(x: metrics.width / 2, y: totalHeight * 0.48)
+            context.rotate(by: -0.42)
+            let fontSize = metrics.width / 6.2
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: fontSize, weight: .heavy),
+                .foregroundColor: UIColor(white: 0.74, alpha: 1),
+            ]
+            let textSize = (watermark as NSString).size(withAttributes: attrs)
+            (watermark as NSString).draw(at: CGPoint(x: -textSize.width / 2, y: -textSize.height / 2),
+                                         withAttributes: attrs)
+            context.restoreGState()
+        }
         func attrs(_ style: ReceiptTextStyle) -> [NSAttributedString.Key: Any] {
             [.font: metrics.font(style), .foregroundColor: UIColor.black]
         }
@@ -194,7 +226,7 @@ enum ReceiptLayout {
             case .row(let left, let right, let style):
                 let font = metrics.font(style)
                 let rightSize = (right as NSString).size(withAttributes: attrs(style))
-                if rightSize.width + 12 + 90 > contentWidth {
+                if rowStacks(rightWidth: rightSize.width, contentWidth: contentWidth) {
                     // Giá trị phải quá dài: nhãn một phần, giá trị xuống dòng căn phải, không cắt mép.
                     for line in wrappedLines(left, font: font, maxWidth: contentWidth) {
                         (line as NSString).draw(at: CGPoint(x: metrics.padding, y: y), withAttributes: attrs(style))
@@ -293,19 +325,31 @@ enum ReceiptTemplate {
                 lines.append(contentsOf: centered("[Mã VietQR in kèm]"))
             }
         }
+        // Chế độ chữ gốc không có chữ chìm như bitmap: đóng dấu trạng thái bằng dòng chữ rõ,
+        // đặt trước vạch phân cách cuối (trên lời cảm ơn) giống bản Android.
+        if !receipt.isPaymentSlip {
+            let stamp = receipt.order.status == .cancelled ? "*** ĐÃ HỦY ***" : "*** ĐÃ THANH TOÁN ***"
+            let divider = String(repeating: "-", count: width)
+            if let dividerIndex = lines.lastIndex(of: divider) {
+                lines.insert(contentsOf: centered(stamp), at: dividerIndex)
+            } else {
+                lines.append(contentsOf: centered(stamp))
+            }
+        }
         return lines
     }
 
     /// Bitmap nhiệt: đo chữ thật theo pixel nên số tiền và dòng cuối không bị cắt ở mép phải.
+    /// Lề an toàn rộng hơn vùng in tối đa của máy in/giả lập để mép giấy lệch nhẹ cũng không mất chữ.
     static func bitmap(receipt: Receipt, paperWidthMm: Int64) -> UIImage {
         let width: CGFloat = paperWidthMm >= 80 ? 576 : 384
         let metrics = ReceiptLayoutMetrics(
-            width: width, padding: paperWidthMm >= 80 ? 18 : 14,
-            titleSize: paperWidthMm >= 80 ? 30 : 25,
-            headingSize: paperWidthMm >= 80 ? 26 : 22,
-            bodySize: paperWidthMm >= 80 ? 23 : 20,
-            smallSize: paperWidthMm >= 80 ? 19 : 17,
-            qrSize: paperWidthMm >= 80 ? 300 : 230
+            width: width, padding: paperWidthMm >= 80 ? 28 : 20,
+            titleSize: paperWidthMm >= 80 ? 28 : 23,
+            headingSize: paperWidthMm >= 80 ? 24 : 21,
+            bodySize: paperWidthMm >= 80 ? 22 : 19,
+            smallSize: paperWidthMm >= 80 ? 18 : 16,
+            qrSize: paperWidthMm >= 80 ? 280 : 220
         )
         let blocks = ReceiptLayout.blocks(receipt: receipt)
         let height = ReceiptLayout.height(blocks: blocks, metrics: metrics)
@@ -317,7 +361,7 @@ enum ReceiptTemplate {
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
-            ReceiptLayout.draw(blocks: blocks, metrics: metrics)
+            ReceiptLayout.draw(blocks: blocks, metrics: metrics, watermark: ReceiptLayout.watermarkText(receipt: receipt))
         }
     }
 }
@@ -333,7 +377,7 @@ enum ReceiptPDFRenderer {
             ctx.beginPage()
             UIColor.white.setFill()
             ctx.fill(pageRect)
-            ReceiptLayout.draw(blocks: blocks, metrics: metrics)
+            ReceiptLayout.draw(blocks: blocks, metrics: metrics, watermark: ReceiptLayout.watermarkText(receipt: receipt))
         }
     }
 }
@@ -344,6 +388,14 @@ enum ESCPOSDriver {
     static let initialize: [UInt8] = [0x1B, 0x40]
     static let cutPaper: [UInt8] = [0x1D, 0x56, 0x42, 0x00]
     static let feedLines: [UInt8] = [0x1B, 0x64, 0x03]
+
+    /// Ngưỡng chấm đen theo ma trận Bayer 4x4: đen/trắng thuần giữ nguyên,
+    /// xám (chữ chìm ĐÃ THANH TOÁN, viền chữ khử răng cưa) thành chấm mờ đều.
+    static func isBlackDot(gray: UInt8, x: Int, y: Int) -> Bool {
+        let bayer: [[Int]] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+        let threshold = (Double(bayer[y % 4][x % 4]) + 0.5) / 16.0 * 255.0
+        return Double(gray) < threshold
+    }
 
     /// Mã hóa raster bitmap đơn sắc: GS v 0.
     static func rasterData(image: UIImage) -> Data {
@@ -372,7 +424,7 @@ enum ESCPOSDriver {
                 var byte: UInt8 = 0
                 for bit in 0..<8 {
                     let x = byteIndex * 8 + bit
-                    if x < width, pixels[y * width + x] < 128 {
+                    if x < width, isBlackDot(gray: pixels[y * width + x], x: x, y: y) {
                         byte |= UInt8(0x80 >> bit)
                     }
                 }
@@ -433,7 +485,8 @@ enum ESCPOSDriver {
         return rasterData(image: ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: profile.paperWidthMm))
     }
 
-    /// Phiếu in thử (S23): dùng cùng layout phiếu thật, gồm mã đơn mẫu và QR kiểm tra.
+    /// Phiếu in thử (S23): dùng cùng layout phiếu thật, dựng như đơn ĐÃ THANH TOÁN
+    /// để thấy cả chữ chìm ĐÃ THANH TOÁN trên bản in thử.
     static func testData(shopName: String, profile: PrinterProfile) -> Data {
         let now = TimeUtil.nowMs()
         let businessDate = TimeUtil.businessDate(timezoneId: "Asia/Ho_Chi_Minh")
@@ -455,8 +508,48 @@ enum ESCPOSDriver {
                                           barcodeSnapshot: "000002", unitPriceVnd: 10_000, quantity: 2, lineTotalVnd: 20_000),
                                 OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Oreo",
                                           barcodeSnapshot: "000003", unitPriceVnd: 15_000, quantity: 1, lineTotalVnd: 15_000),
-                              ], isPaymentSlip: true)
+                              ], isPaymentSlip: false)
+        if profile.encodingFallback == "bitmap" {
+            let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: profile.paperWidthMm)
+            return rasterData(image: fitRulerImage(base: image, paperWidthMm: profile.paperWidthMm))
+        }
         return printData(receipt: receipt, profile: profile)
+    }
+
+    /// Dải thước căn mép ở đầu phiếu in thử: hai vạch hai đầu trùng mép nội dung.
+    /// Vạch nào bị cắt khỏi giấy thì khổ giấy đang chọn chưa khớp máy in.
+    static func fitRulerImage(base: UIImage, paperWidthMm: Int64) -> UIImage {
+        guard let cg = base.cgImage else { return base }
+        let width = CGFloat(cg.width)
+        let stripHeight: CGFloat = 52
+        let size = CGSize(width: width, height: CGFloat(cg.height) + stripHeight)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(origin: .zero, size: size))
+            base.draw(at: CGPoint(x: 0, y: stripHeight))
+            let padding: CGFloat = paperWidthMm >= 80 ? 28 : 20
+            let lineY: CGFloat = 30
+            UIColor.black.setStroke()
+            let ruler = UIBezierPath()
+            ruler.move(to: CGPoint(x: padding, y: lineY))
+            ruler.addLine(to: CGPoint(x: width - padding, y: lineY))
+            ruler.move(to: CGPoint(x: padding, y: lineY - 8))
+            ruler.addLine(to: CGPoint(x: padding, y: lineY + 8))
+            ruler.move(to: CGPoint(x: width - padding, y: lineY - 8))
+            ruler.addLine(to: CGPoint(x: width - padding, y: lineY + 8))
+            ruler.lineWidth = 2
+            ruler.stroke()
+            let label = "Khổ giấy \(paperWidthMm)mm — hai vạch phải nằm trọn trên giấy"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: paperWidthMm >= 80 ? 17 : 15, weight: .semibold),
+                .foregroundColor: UIColor.black,
+            ]
+            let labelSize = (label as NSString).size(withAttributes: attrs)
+            (label as NSString).draw(at: CGPoint(x: max(padding, (width - labelSize.width) / 2), y: 2),
+                                     withAttributes: attrs)
+        }
     }
 }
 
@@ -466,6 +559,9 @@ enum PrintTransportError: Error {
     case bluetoothUnavailable
     case printerNotFound
     case writeFailed
+    /// Hết thời gian chờ khi đang kết nối, chưa gửi byte nào: an toàn thử máy in khác.
+    case connectTimeout
+    /// Hết thời gian chờ sau khi đã bắt đầu gửi: có thể đã in một phần, không tự thử máy khác.
     case timeout
     case invalidEndpoint
     case connectionFailed
@@ -479,10 +575,14 @@ enum PrintTransportError: Error {
             return "Không thấy máy in Bluetooth. Hãy bật máy in, đưa lại gần điện thoại và chọn lại trong Tìm máy in."
         case .writeFailed:
             return "Mất kết nối khi đang gửi dữ liệu in. Hãy kiểm tra giấy trên máy in trước khi in lại."
+        case .connectTimeout:
+            return profile.isLAN
+                ? "Không kết nối được tới máy in \(profile.endpointDescription) (hết thời gian chờ kết nối). Kiểm tra máy in/giả lập đã mở và điện thoại cùng mạng Wi-Fi. Chưa có dữ liệu in nào được gửi."
+                : "Không kết nối được tới máy in Bluetooth (hết thời gian chờ kết nối). Hãy kiểm tra máy in đã bật và ở gần điện thoại. Chưa có dữ liệu in nào được gửi."
         case .timeout:
             return profile.isLAN
-                ? "Máy in không phản hồi. Kiểm tra IP/cổng \(profile.endpointDescription), máy giả lập hoặc máy in LAN đã mở và cùng mạng Wi-Fi."
-                : "Máy in Bluetooth không phản hồi. Hãy kiểm tra máy in đã bật, còn giấy và ở gần điện thoại."
+                ? "Máy in không phản hồi sau khi đã gửi dữ liệu. Kiểm tra giấy trên máy in trước khi in lại; kiểm tra IP/cổng \(profile.endpointDescription) và cùng mạng Wi-Fi."
+                : "Máy in Bluetooth không phản hồi sau khi đã gửi dữ liệu. Hãy kiểm tra giấy trên máy in trước khi in lại."
         case .invalidEndpoint:
             return "Địa chỉ IP hoặc cổng chưa đúng. Kiểm tra lại IP của máy in/giả lập và cổng 9100."
         case .connectionFailed:
@@ -567,6 +667,9 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     private var pendingData: Data?
     private var completion: ((Result<Void, PrintTransportError>) -> Void)?
     private var connectTimeout: Task<Void, Never>?
+    /// Đã bắt đầu ghi byte đầu tiên chưa: timeout trước mốc này là lỗi kết nối (thử máy khác được),
+    /// timeout sau mốc này là chưa rõ kết quả (có thể đã in một phần).
+    private var didSendBytes = false
 
     /// Service phổ biến của máy in ESC/POS BLE.
     static let knownServices = [
@@ -615,6 +718,7 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
         }
         self.completion = completion
         self.pendingData = data
+        didSendBytes = false
         targetIdentifier = peripheralIdentifier.flatMap { UUID(uuidString: $0) }
         if let peripheralIdentifier, let uuid = UUID(uuidString: peripheralIdentifier),
            let known = central.retrievePeripherals(withIdentifiers: [uuid]).first {
@@ -627,7 +731,8 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
         connectTimeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 15_000_000_000)
             guard let self, self.completion != nil else { return }
-            self.finish(.failure(.timeout))
+            // Chưa ghi byte nào (đang quét/kết nối/dò đặc tính) → lỗi kết nối, được thử máy khác.
+            self.finish(.failure(self.didSendBytes ? .timeout : .connectTimeout))
         }
     }
 
@@ -691,7 +796,9 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
             if completion != nil {
-                finish(.failure(.writeFailed))
+                // Mất kết nối trước khi ghi byte nào → chưa in gì, được thử máy khác;
+                // mất kết nối giữa lúc ghi → chưa rõ kết quả.
+                finish(.failure(didSendBytes ? .writeFailed : .connectionFailed))
             }
         }
     }
@@ -719,12 +826,18 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     }
 
     private func writePendingData() {
-        guard let peripheral, let characteristic = writeCharacteristic, let data = pendingData else {
+        guard let peripheral, let data = pendingData else {
             finish(.failure(.writeFailed))
+            return
+        }
+        guard let characteristic = writeCharacteristic else {
+            // Thiết bị không có đặc tính ghi của máy in: chưa gửi gì, coi như không thấy máy in.
+            finish(.failure(.printerNotFound))
             return
         }
         let chunkSize = 180
         let writeType: CBCharacteristicWriteType = characteristic.properties.contains(.write) ? .withResponse : .withoutResponse
+        didSendBytes = true
         var offset = 0
         while offset < data.count {
             let end = min(offset + chunkSize, data.count)
@@ -751,6 +864,9 @@ final class LANPrinterTransport {
         let connection = NWConnection(host: NWEndpoint.Host(trimmedHost), port: nwPort, using: .tcp)
         return await withCheckedContinuation { continuation in
             var finished = false
+            // Đã bắt đầu gửi byte chưa: timeout ở pha kết nối (chưa .ready) là lỗi kết nối
+            // được thử máy khác; timeout sau khi đã gửi là chưa rõ kết quả.
+            var sendStarted = false
             func finish(_ result: Result<Void, PrintTransportError>) {
                 guard !finished else { return }
                 finished = true
@@ -760,6 +876,7 @@ final class LANPrinterTransport {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
+                    sendStarted = true
                     connection.send(content: data, completion: .contentProcessed { error in
                         if error != nil {
                             finish(.failure(.writeFailed))
@@ -780,7 +897,7 @@ final class LANPrinterTransport {
             connection.start(queue: .main)
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 12_000_000_000)
-                finish(.failure(.timeout))
+                finish(.failure(sendStarted ? .timeout : .connectTimeout))
             }
         }
     }
@@ -834,6 +951,9 @@ final class PrintService {
                 finalStatus = .failed; errorCode = "PRINTER_ENDPOINT_INVALID"
             case .connectionFailed:
                 finalStatus = .failed; errorCode = "PRINTER_CONNECTION_FAILED"
+            case .connectTimeout:
+                // Hết giờ ở pha kết nối, chưa gửi byte nào: failed để vòng fallback thử máy khác.
+                finalStatus = .failed; errorCode = "PRINTER_CONNECT_TIMEOUT"
             case .writeFailed:
                 finalStatus = .unknown; errorCode = "PRINT_UNKNOWN"
             case .timeout:

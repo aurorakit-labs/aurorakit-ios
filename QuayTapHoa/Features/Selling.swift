@@ -732,12 +732,13 @@ struct BillView: View {
         }
         .onAppear {
             printJob = try? store.repo.latestPrintJob(orderId: receipt.order.id)
-            // Pro: tự động in sau khi lưu đơn (chỉ lần đầu xem phiếu, chưa có job in).
-            if store.isPro, printJob == nil, receipt.order.status == .paid,
-               let profile = store.defaultPrinterProfile() {
+            // Pro: tự động in ngay sau khi thanh toán xong trong luồng bán (có nút Đơn mới/Về trang chủ).
+            // Mở đơn cũ từ lịch sử không tự in — tránh nút In bill tự quay và báo chưa rõ kết quả.
+            if onNewOrder != nil, store.isPro, printJob == nil, receipt.order.status == .paid,
+               store.defaultPrinterProfile() != nil {
                 isPrinting = true
                 Task {
-                    printJob = await store.printReceipt(receipt, profile: profile)
+                    printJob = await store.printReceiptWithFallback(receipt)
                     isPrinting = false
                 }
             }
@@ -756,6 +757,29 @@ struct BillView: View {
                 .foregroundStyle(AppTheme.palette.textPrimary)
                 .multilineTextAlignment(.trailing)
         }
+    }
+
+    /// Dấu trạng thái thay cho VietQR trên bill của đơn đã chốt, như chữ chìm trên phiếu giấy.
+    private var paymentStamp: some View {
+        let cancelled = receipt.order.status == .cancelled
+        let color = cancelled ? AppTheme.palette.error : AppTheme.palette.success
+        return HStack(spacing: AppTheme.space8) {
+            Image(systemName: cancelled ? "xmark.circle.fill" : "checkmark.circle.fill")
+            Text(cancelled ? "ĐÃ HỦY" : "ĐÃ THANH TOÁN")
+                .font(.title3.weight(.heavy))
+                .kerning(2)
+        }
+        .foregroundStyle(color)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, AppTheme.space8)
+        .background(color.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+        .overlay(
+            RoundedRectangle(cornerRadius: AppTheme.radiusButton)
+                .stroke(color.opacity(0.55), lineWidth: 1.5)
+        )
+        .padding(.top, AppTheme.space4)
+        .accessibilityLabel(cancelled ? "Đơn đã hủy" : "Đơn đã thanh toán")
     }
 
     private func moneyRow(_ label: String, _ vnd: Int64, emphasized: Bool = false) -> some View {
@@ -885,18 +909,10 @@ struct BillView: View {
                         infoRow("Tài khoản nhận", "••••\(last4)")
                     }
                     infoRow("Nội dung CK", receipt.order.paymentReference ?? receipt.order.displayOrderCode)
-                    if let payload = receipt.order.vietQrPayload, let qr = LabelRenderer.qrImage(code: payload, size: 220) {
-                        Image(uiImage: qr)
-                            .resizable()
-                            .interpolation(.none)
-                            .scaledToFit()
-                            .frame(maxWidth: 200, maxHeight: 200)
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, AppTheme.space4)
-                        Text("VietQR của đơn này").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                    }
                 }
+                // Đơn đã lưu là đơn đã chốt: không hiện VietQR để quét trả tiền nữa
+                // (QR chỉ ở luồng phiếu thanh toán khi chưa thanh toán). Thay bằng dấu trạng thái.
+                paymentStamp
             }
             .padding(AppTheme.space12)
             .background(AppTheme.palette.selectedBackground.opacity(0.45))
@@ -926,7 +942,12 @@ struct BillView: View {
         if let printJob {
             switch printJob.status {
             case .sent:
-                StatusBadge(text: "Đã gửi dữ liệu in", systemImage: "printer.fill", color: AppTheme.palette.success)
+                VStack(spacing: AppTheme.space4) {
+                    StatusBadge(text: "Đã gửi dữ liệu in", systemImage: "printer.fill", color: AppTheme.palette.success)
+                    if let name = store.printerName(profileId: printJob.printerProfileId) {
+                        Text("Máy in: \(name)").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                }
             case .unknown:
                 VStack(spacing: AppTheme.space8) {
                     StatusBadge(text: "Chưa rõ kết quả in", systemImage: "questionmark.circle.fill", color: AppTheme.palette.accentOrange)
@@ -942,13 +963,13 @@ struct BillView: View {
     }
 
     private func printBill() {
-        guard let profile = store.defaultPrinterProfile() else {
+        guard store.defaultPrinterProfile() != nil else {
             showPrinterSetup = true
             return
         }
         isPrinting = true
         Task {
-            printJob = await store.printReceipt(receipt, profile: profile)
+            printJob = await store.printReceiptWithFallback(receipt)
             isPrinting = false
         }
     }

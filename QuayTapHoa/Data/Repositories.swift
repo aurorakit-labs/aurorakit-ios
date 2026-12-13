@@ -162,6 +162,71 @@ public struct StoreRepository {
         return ProductWithBarcode(product: product, barcode: (code?.isEmpty == false) ? code : nil)
     }
 
+    public struct BulkImportOutcome: Sendable {
+        public var added = 0
+        public var updated = 0
+        /// Dòng bị bỏ qua kèm lý do, dạng "Dòng 3: ...".
+        public var skipped: [String] = []
+    }
+
+    /// Nhập sản phẩm theo lô trong một transaction: trùng mã vạch mặc định bỏ qua,
+    /// chỉ cập nhật khi updateExisting = true (domain-v1 §20).
+    public func bulkImportProducts(shopId: String, rows: [BulkProductRow],
+                                   updateExisting: Bool) throws -> BulkImportOutcome {
+        try queue.write { db in
+            var outcome = BulkImportOutcome()
+            var changed = false
+            for row in rows {
+                do {
+                    try CheckoutCalculator.validateProduct(name: row.name, priceVnd: row.priceVnd)
+                } catch {
+                    outcome.skipped.append("Dòng \(row.lineNumber): tên hoặc giá không hợp lệ.")
+                    continue
+                }
+                var existingProductId: String?
+                if let barcode = row.barcode {
+                    existingProductId = try String.fetchOne(
+                        db, sql: "SELECT productId FROM barcode WHERE shopId = ? AND code = ?",
+                        arguments: [shopId, barcode])
+                }
+                if let existingProductId {
+                    guard updateExisting else {
+                        outcome.skipped.append("Dòng \(row.lineNumber): mã vạch \(row.barcode ?? "") đã có trong kho.")
+                        continue
+                    }
+                    guard var record = try ProductRecord.fetchOne(db, key: existingProductId) else {
+                        outcome.skipped.append("Dòng \(row.lineNumber): không tìm thấy sản phẩm của mã vạch \(row.barcode ?? "").")
+                        continue
+                    }
+                    record.name = row.name
+                    record.priceVnd = row.priceVnd
+                    // File nhập để trống mô tả thì giữ mô tả hiện có, không xóa trắng.
+                    if let description = row.productDescription, !description.isEmpty {
+                        record.productDescription = description
+                    }
+                    // Người bán nhập lại sản phẩm là để bán: bỏ ẩn nếu đang bị ẩn.
+                    record.isHidden = false
+                    record.updatedAtUtc = TimeUtil.nowMs()
+                    record.revision += 1
+                    try record.update(db)
+                    outcome.updated += 1
+                    changed = true
+                } else {
+                    let product = Product(shopId: shopId, name: row.name, priceVnd: row.priceVnd,
+                                          productDescription: row.productDescription)
+                    try ProductRecord(product).insert(db)
+                    if let barcode = row.barcode {
+                        try BarcodeRecord(Barcode(shopId: shopId, productId: product.id, code: barcode)).insert(db)
+                    }
+                    outcome.added += 1
+                    changed = true
+                }
+            }
+            if changed { try bumpCatalogRevision(db, shopId: shopId) }
+            return outcome
+        }
+    }
+
     public func updateProduct(id: String, name: String, priceVnd: Int64, barcode: String?, isHidden: Bool,
                               productDescription: String? = nil) throws {
         try CheckoutCalculator.validateProduct(name: name, priceVnd: priceVnd)
@@ -477,6 +542,29 @@ public struct StoreRepository {
             return try OrderRecord.fetchAll(db, sql: """
                 SELECT * FROM orders WHERE shopId = ? ORDER BY createdAtUtc DESC LIMIT ? OFFSET ?
                 """, arguments: [shopId, limit, offset]).map(\.domain)
+        }
+    }
+
+    /// Đơn kèm dòng hàng cho xuất báo cáo, theo khoảng ngày kinh doanh (businessDate, so sánh chuỗi YYYY-MM-DD).
+    /// Nhân viên chỉ xuất đơn của thiết bị mình (deviceId != nil), giống phạm vi lịch sử.
+    public func ordersForExport(shopId: String, deviceId: String?,
+                                fromBusinessDate: String, toBusinessDate: String) throws -> [OrderDetail] {
+        try queue.read { db in
+            let orders: [Order]
+            if let deviceId {
+                orders = try OrderRecord.fetchAll(db, sql: """
+                    SELECT * FROM orders WHERE shopId = ? AND deviceId = ?
+                    AND businessDate >= ? AND businessDate <= ?
+                    ORDER BY createdAtUtc ASC
+                    """, arguments: [shopId, deviceId, fromBusinessDate, toBusinessDate]).map(\.domain)
+            } else {
+                orders = try OrderRecord.fetchAll(db, sql: """
+                    SELECT * FROM orders WHERE shopId = ?
+                    AND businessDate >= ? AND businessDate <= ?
+                    ORDER BY createdAtUtc ASC
+                    """, arguments: [shopId, fromBusinessDate, toBusinessDate]).map(\.domain)
+            }
+            return try orders.map { try orderDetail(db, orderId: $0.id) }
         }
     }
 

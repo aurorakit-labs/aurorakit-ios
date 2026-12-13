@@ -7,6 +7,7 @@ struct OrderListView: View {
     @State private var pendingIds: Set<String> = []
     @State private var isLoading = false
     @State private var hasMore = true
+    @State private var showExport = false
     private let pageSize = 30
 
     var body: some View {
@@ -53,6 +54,19 @@ struct OrderListView: View {
         .listStyle(.plain)
         .background(AppTheme.palette.appBackground)
         .navigationTitle(store.isStaff ? "Đơn của tôi" : "Đơn hàng")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showExport = true
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                .accessibilityLabel("Xuất báo cáo đơn hàng")
+            }
+        }
+        .sheet(isPresented: $showExport) {
+            NavigationStack { ExportOrdersView() }
+        }
         .refreshable { reload() }
         .onAppear { reload() }
     }
@@ -320,5 +334,191 @@ struct RevenueView: View {
         byDevice = (try? store.repo.revenueByDevice(shopId: shop.id, businessDate: businessDate)) ?? []
         let devices = (try? store.repo.devices(shopId: shop.id)) ?? []
         deviceNames = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, "Quầy \($0.counterCode) — \($0.displayName)") })
+    }
+}
+
+/// Xuất báo cáo đơn hàng CSV (Excel) hoặc PDF theo khoảng ngày, phục vụ đối soát/khai thuế (domain-v1 §20).
+struct ExportOrdersView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    enum RangePreset: String, CaseIterable {
+        case today = "Hôm nay"
+        case last7Days = "7 ngày qua"
+        case thisMonth = "Tháng này"
+        case all = "Tất cả"
+        case custom = "Tùy chọn"
+    }
+
+    enum ExportFormat: String, CaseIterable {
+        case csv = "CSV (Excel)"
+        case pdf = "PDF"
+    }
+
+    @State private var preset: RangePreset = .thisMonth
+    @State private var format: ExportFormat = .csv
+    @State private var customFrom = Date()
+    @State private var customTo = Date()
+    @State private var details: [OrderDetail] = []
+    @State private var isExporting = false
+    @State private var shareFile: ShareableFile?
+    @State private var errorMessage: String?
+
+    private var shopTimezone: String { store.currentShop?.timezone ?? "Asia/Ho_Chi_Minh" }
+
+    private var range: (from: String, to: String) {
+        let today = TimeUtil.businessDate(timezoneId: shopTimezone)
+        switch preset {
+        case .today:
+            return (today, today)
+        case .last7Days:
+            return (businessDate(offsetDays: -6), today)
+        case .thisMonth:
+            return (monthStart(), today)
+        case .all:
+            return ("2000-01-01", today)
+        case .custom:
+            let from = TimeUtil.businessDate(for: customFrom, timezoneId: shopTimezone)
+            let to = TimeUtil.businessDate(for: customTo, timezoneId: shopTimezone)
+            return from <= to ? (from, to) : (to, from)
+        }
+    }
+
+    private var summary: OrderExportSummary { OrderExport.summary(details: details) }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Khoảng ngày", selection: $preset) {
+                    ForEach(RangePreset.allCases, id: \.self) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                if preset == .custom {
+                    DatePicker("Từ ngày", selection: $customFrom, displayedComponents: .date)
+                    DatePicker("Đến ngày", selection: $customTo, displayedComponents: .date)
+                }
+                Picker("Định dạng", selection: $format) {
+                    ForEach(ExportFormat.allCases, id: \.self) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text(format == .csv
+                     ? "File CSV mở bằng Excel/Google Sheets, gồm từng đơn kèm sản phẩm và dòng tổng kết ở cuối."
+                     : "File PDF A4 gồm tổng kết doanh thu và bảng đơn hàng, tiện in lưu hồ sơ.")
+                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            } header: {
+                Text("Phạm vi báo cáo")
+            }
+
+            Section {
+                LabeledContent("Đơn đã thanh toán", value: "\(summary.paidOrderCount)")
+                LabeledContent("Đơn đã hủy", value: "\(summary.cancelledOrderCount)")
+                LabeledContent("Doanh thu") {
+                    MoneyText(vnd: summary.revenueVnd, font: .money(.body))
+                }
+                if details.isEmpty {
+                    Text("Không có đơn nào trong khoảng ngày này.")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+            } header: {
+                Text("Tổng kết \(range.from) → \(range.to)")
+            } footer: {
+                Text(store.isStaff
+                     ? "Bạn đang ở quầy nhân viên: báo cáo chỉ gồm đơn của thiết bị này."
+                     : "Doanh thu chỉ tính đơn đã thanh toán; đơn hủy được liệt kê riêng và không cộng vào doanh thu.")
+            }
+
+            Section {
+                PrimaryButton(title: "Xuất file \(format == .csv ? "CSV" : "PDF")",
+                              systemImage: "square.and.arrow.up", isLoading: isExporting) {
+                    runExport()
+                }
+                .disabled(isExporting || details.isEmpty)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Xuất báo cáo đơn hàng")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Đóng") { dismiss() }
+            }
+        }
+        .onAppear { reload() }
+        .onChange(of: preset) { _, _ in reload() }
+        .onChange(of: customFrom) { _, _ in if preset == .custom { reload() } }
+        .onChange(of: customTo) { _, _ in if preset == .custom { reload() } }
+        .sheet(item: $shareFile) { file in
+            ShareSheetView(url: file.url, subject: "Báo cáo đơn hàng \(range.from) – \(range.to)")
+        }
+        .alert("Không xuất được báo cáo", isPresented: Binding(get: { errorMessage != nil },
+                                                                set: { if !$0 { errorMessage = nil } })) {
+            Button("Đóng", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func businessDate(offsetDays: Int) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: shopTimezone) ?? .current
+        let date = calendar.date(byAdding: .day, value: offsetDays, to: Date()) ?? Date()
+        return TimeUtil.businessDate(for: date, timezoneId: shopTimezone)
+    }
+
+    private func monthStart() -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: shopTimezone) ?? .current
+        let components = calendar.dateComponents([.year, .month], from: Date())
+        let date = calendar.date(from: components) ?? Date()
+        return TimeUtil.businessDate(for: date, timezoneId: shopTimezone)
+    }
+
+    private func reload() {
+        do {
+            details = try store.ordersForExport(fromBusinessDate: range.from, toBusinessDate: range.to)
+        } catch {
+            details = []
+            errorMessage = (error as? DomainError)?.userMessage ?? error.localizedDescription
+        }
+    }
+
+    private func runExport() {
+        isExporting = true
+        let details = self.details
+        let range = self.range
+        let format = self.format
+        let shopName = store.currentShop?.name ?? "Quầy Tạp Hóa"
+        let timezoneId = shopTimezone
+        Task {
+            // Dựng file ngoài luồng chính để giao diện không khựng với khoảng ngày dài.
+            let file = await Task.detached(priority: .userInitiated) { () -> ShareableFile? in
+                switch format {
+                case .csv:
+                    let csv = OrderExport.csv(details: details, shopName: shopName, timezoneId: timezoneId,
+                                              fromBusinessDate: range.from, toBusinessDate: range.to)
+                    guard let url = ShareFileWriter.write(Data(csv.utf8),
+                                                          fileName: "don-hang-\(range.from)-\(range.to).csv") else { return nil }
+                    return ShareableFile(url: url)
+                case .pdf:
+                    let data = OrderExportPDF.data(details: details, shopName: shopName, timezoneId: timezoneId,
+                                                   fromBusinessDate: range.from, toBusinessDate: range.to)
+                    guard let url = ShareFileWriter.write(data,
+                                                          fileName: "bao-cao-don-hang-\(range.from)-\(range.to).pdf") else { return nil }
+                    return ShareableFile(url: url)
+                }
+            }.value
+            isExporting = false
+            if let file {
+                shareFile = file
+            } else {
+                errorMessage = "Không tạo được file báo cáo. Hãy thử lại."
+            }
+        }
     }
 }
