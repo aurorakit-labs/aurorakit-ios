@@ -410,7 +410,7 @@ struct PaymentAccountView: View {
                 Text("App tạo mã VietQR ngay trên máy, không cần Internet. Mỗi đơn có mã riêng gồm số tiền và mã đơn để đối soát với sao kê ngân hàng.")
                     .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
             }
-            Section("Tài khoản nhận tiền") {
+            Section {
                 if store.paymentAccounts.isEmpty {
                     Text(store.isStaff
                          ? "Chủ quầy chưa cấu hình tài khoản nhận VietQR."
@@ -472,6 +472,8 @@ struct PaymentAccountView: View {
                             .frame(minHeight: AppTheme.minTouch)
                     }
                 }
+            } header: {
+                Text("Tài khoản nhận tiền")
             } footer: {
                 Text(store.isStaff
                      ? "Tài khoản nhận tiền do chủ quầy cấu hình và đồng bộ qua quầy chung. Nhân viên chỉ xem, không sửa được."
