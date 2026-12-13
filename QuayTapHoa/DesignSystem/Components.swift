@@ -71,6 +71,10 @@ struct MoneyText: View {
 }
 
 /// Stepper +/- số lượng, vùng chạm 44pt.
+/// onChange nhận delta (+1/−1) thay vì số lượng tuyệt đối: bấm nhanh liên tiếp
+/// không bị mất cập nhật vì phía nhận cộng delta vào số lượng hiện tại trong giỏ.
+/// Nút dùng buttonStyle borderless + contentShape để trong List mỗi nút nhận chạm riêng —
+/// style mặc định trong hàng List khiến chạm vào nút +/- bị hàng nuốt mất.
 struct QuantityStepper: View {
     var quantity: Int64
     var onChange: (Int64) -> Void
@@ -78,24 +82,28 @@ struct QuantityStepper: View {
     var body: some View {
         HStack(spacing: 2) {
             Button {
-                onChange(quantity - 1)
+                onChange(-1)
             } label: {
                 Image(systemName: "minus.circle.fill")
                     .font(.title2)
                     .frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
             .accessibilityLabel("Giảm số lượng")
             Text("\(quantity)")
                 .font(.money(.headline))
                 .frame(width: 36)
                 .accessibilityLabel("Số lượng \(quantity)")
             Button {
-                onChange(quantity + 1)
+                onChange(1)
             } label: {
                 Image(systemName: "plus.circle.fill")
                     .font(.title2)
                     .frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.borderless)
             .accessibilityLabel("Tăng số lượng")
         }
         .foregroundStyle(AppTheme.palette.primaryButton)
@@ -107,6 +115,7 @@ struct QuantityStepper: View {
 
 /// Dòng giỏ hàng dùng chung cho màn quét và giỏ hàng: cột tên co giãn,
 /// cột nút tăng/giảm và cột tiền cố định nên mọi dòng luôn cân đối.
+/// onQuantityChange nhận delta (+1/−1) từ QuantityStepper.
 struct CartLineRow: View {
     var line: CartLine
     var onQuantityChange: (Int64) -> Void
