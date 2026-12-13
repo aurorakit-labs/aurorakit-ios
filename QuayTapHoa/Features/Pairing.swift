@@ -5,12 +5,32 @@ import Network
 struct FindShopView: View {
     @Environment(AppStore.self) private var store
     @State private var selected: DiscoveredShop?
+    @State private var scannedCode: String?
+    @State private var showInviteScanner = false
+    @State private var scannerDenied = false
 
     var body: some View {
         List {
             Section {
                 Text("Đảm bảo máy chủ quầy đang mở \"Quầy chung\" và hai máy cùng một Wi-Fi. Quyền mạng cục bộ chỉ được hỏi khi ghép quầy.")
                     .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                PrimaryButton(title: "Quét QR mã mời", systemImage: "qrcode.viewfinder") {
+                    scannerDenied = false
+                    showInviteScanner = true
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                if let scannedCode {
+                    Label(store.clientService.discovered.isEmpty
+                          ? "Đã quét mã mời \(scannedCode). Đang chờ thấy quầy chủ — kiểm tra chủ quầy đã mở Quầy chung và hai máy cùng Wi-Fi."
+                          : "Đã quét mã mời \(scannedCode). Chạm vào quầy của bạn bên dưới để tham gia.",
+                          systemImage: "checkmark.circle.fill")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.success)
+                }
+                if scannerDenied {
+                    Text("App chưa có quyền camera. Hãy cấp quyền trong Cài đặt, hoặc chọn quầy bên dưới rồi nhập mã 6 số bằng tay.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.error)
+                }
             }
             if store.clientService.discovered.isEmpty {
                 EmptyStateView(systemImage: "wifi.slash",
@@ -44,7 +64,57 @@ struct FindShopView: View {
         .onAppear { store.clientService.startBrowsing() }
         .onDisappear { store.clientService.stopBrowsing() }
         .navigationDestination(item: $selected) { shop in
-            JoinShopView(shop: shop)
+            JoinShopView(shop: shop, prefilledCode: scannedCode ?? "")
+        }
+        .sheet(isPresented: $showInviteScanner) {
+            NavigationStack {
+                ZStack {
+                    BarcodeScannerView(
+                        onCode: { code in
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            showInviteScanner = false
+                            handleInviteScan(code)
+                        },
+                        onPermissionDenied: {
+                            scannerDenied = true
+                            showInviteScanner = false
+                        }
+                    )
+                    VStack {
+                        Spacer()
+                        Text("Quét QR mã mời trên máy chủ quầy")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(AppTheme.space12)
+                            .background(.black.opacity(0.55))
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                            .padding(AppTheme.space16)
+                    }
+                }
+                .navigationTitle("Quét QR mã mời")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Đóng") { showInviteScanner = false }
+                    }
+                }
+            }
+        }
+    }
+
+    /// QR mã mời chứa quaytaphoa://pair?code=XXXXXX (bản cũ chỉ chứa 6 số).
+    /// Quét xong: nếu chỉ thấy một quầy chủ thì vào thẳng màn nhập mã với mã đã điền.
+    private func handleInviteScan(_ raw: String) {
+        let digits: String
+        if let range = raw.range(of: "code=") {
+            digits = String(raw[range.upperBound...].filter(\.isNumber).prefix(6))
+        } else {
+            digits = String(raw.filter(\.isNumber).prefix(6))
+        }
+        guard digits.count == 6 else { return }
+        scannedCode = digits
+        if store.clientService.discovered.count == 1 {
+            selected = store.clientService.discovered[0]
         }
     }
 }
@@ -53,6 +123,7 @@ struct FindShopView: View {
 struct JoinShopView: View {
     @Environment(AppStore.self) private var store
     var shop: DiscoveredShop
+    var prefilledCode: String = ""
     @State private var inviteCode = ""
     @State private var isJoining = false
     @State private var errorText: String?
@@ -101,6 +172,9 @@ struct JoinShopView: View {
         .dismissKeyboardOnTap()
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Tham gia shop")
+        .onAppear {
+            if inviteCode.isEmpty { inviteCode = prefilledCode }
+        }
     }
 
     private func join() {
@@ -132,23 +206,32 @@ struct DevicesView: View {
         List {
             Section("Quầy chung") {
                 if store.hostService.isHosting {
-                    VStack(alignment: .leading, spacing: AppTheme.space8) {
+                    VStack(alignment: .center, spacing: AppTheme.space12) {
                         Label("Đang mở quầy chung", systemImage: "wifi")
+                            .font(.headline)
                             .foregroundStyle(AppTheme.palette.success)
                         if let code = store.hostService.inviteCode {
                             Text("Mã mời cho nhân viên")
                                 .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
                             Text(code)
-                                .font(.system(size: 40, weight: .bold).monospacedDigit())
+                                .font(.system(size: 44, weight: .bold).monospacedDigit())
                                 .foregroundStyle(AppTheme.palette.textPrimary)
                                 .accessibilityLabel("Mã mời \(code)")
                             Text("Còn \(store.hostService.inviteSecondsLeft) giây. Mã không dùng làm mật khẩu lâu dài.")
                                 .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                            if let qr = LabelRenderer.qrImage(code: code, size: 160) {
+                                .multilineTextAlignment(.center)
+                            if let qr = LabelRenderer.qrImage(code: "quaytaphoa://pair?code=\(code)", size: 180) {
                                 Image(uiImage: qr)
-                                    .resizable().scaledToFit().frame(width: 160, height: 160)
-                                    .accessibilityLabel("QR mã mời")
+                                    .resizable().interpolation(.none).scaledToFit()
+                                    .frame(width: 180, height: 180)
+                                    .padding(AppTheme.space12)
+                                    .background(Color.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusCard))
+                                    .accessibilityLabel("QR mã mời \(code)")
                             }
+                            Text("Nhân viên mở app → Tìm shop → Quét QR mã mời, hoặc nhập mã 6 số. Chỉ cần ghép một lần: máy đã ghép tự kết nối lại khi cùng Wi-Fi.")
+                                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                                .multilineTextAlignment(.center)
                         } else {
                             Text("Mã mời đã hết hạn.").font(.subheadline).foregroundStyle(AppTheme.palette.error)
                         }
@@ -161,6 +244,8 @@ struct DevicesView: View {
                         }
                         .frame(minHeight: AppTheme.minTouch)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, AppTheme.space8)
                 } else {
                     Text("Mở quầy chung để nhân viên ghép máy và gửi đơn về đây qua Wi-Fi cửa hàng.")
                         .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
@@ -183,6 +268,18 @@ struct DevicesView: View {
                 if let errorText {
                     Text(errorText).font(.caption).foregroundStyle(AppTheme.palette.error)
                 }
+            }
+
+            Section("Cách quầy chung hoạt động") {
+                Label("Ghép một lần: nhân viên quét QR hoặc nhập mã 6 số, chủ quầy bấm xác nhận thiết bị trên máy này. Máy chủ cấp mã quầy (Q02, Q03…) để mã đơn của từng quầy không trùng nhau.",
+                      systemImage: "person.badge.plus")
+                    .font(.subheadline)
+                Label("Đã ghép thì không cần mã nữa: máy nhân viên tự kết nối lại mỗi khi cùng Wi-Fi với máy chủ đang mở quầy chung. Chỉ khi chủ quầy thu hồi thiết bị mới phải ghép lại.",
+                      systemImage: "wifi")
+                    .font(.subheadline)
+                Label("Đơn tự gửi về máy chủ: bán xong, đơn của quầy nhân viên tự gửi về đây khi có kết nối và máy chủ xác nhận đã nhận. Mất mạng thì đơn xếp hàng trên máy nhân viên và gửi tiếp khi có mạng lại, không bị trùng.",
+                      systemImage: "arrow.triangle.2.circlepath")
+                    .font(.subheadline)
             }
 
             Section("Thiết bị đã ghép") {
@@ -217,8 +314,8 @@ struct DevicesView: View {
             if store.isStaff {
                 Section("Trạng thái gửi đơn") {
                     Text(store.pendingOutboxCount > 0
-                         ? "\(store.pendingOutboxCount) đơn trên thiết bị này đang chờ gửi về quầy chủ."
-                         : "Đã gửi hết đơn về quầy chủ.")
+                         ? "\(store.pendingOutboxCount) đơn trên thiết bị này đang chờ gửi về quầy chủ. App tự thử gửi khi thấy quầy chủ trong cùng Wi-Fi; bạn cũng có thể bấm Đồng bộ ngay."
+                         : "Đã gửi hết đơn về quầy chủ. Đơn mới bán xong sẽ tự gửi khi quầy chủ đang mở trong cùng Wi-Fi.")
                         .font(.subheadline)
                     if store.clientService.isSyncing {
                         HStack(spacing: AppTheme.space8) {

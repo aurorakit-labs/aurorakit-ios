@@ -27,6 +27,8 @@ final class AppStore {
     var todayRevenue: StoreRepository.DayRevenue?
     var paymentAccount: PaymentAccountConfig?
     var errorMessage: String?
+    /// Tên cửa hàng vừa tạo thành công; RootView hiện popup xác nhận rồi xóa.
+    var shopCreatedNotice: String?
     var isReady = false
     /// True khi không mở được DB trên đĩa và app phải chạy tạm bằng DB trong bộ nhớ (dữ liệu không được lưu).
     var databaseFallbackToMemory = false
@@ -136,6 +138,7 @@ final class AppStore {
         reloadCart()
         reloadProducts()
         refreshDerived()
+        scheduleAutoSync()
     }
 
     static func counterCodeKey(shopId: String) -> String { "counterCode.\(shopId)" }
@@ -165,6 +168,7 @@ final class AppStore {
         }
         reloadShops()
         selectShop(shop)
+        shopCreatedNotice = shop.name
     }
 
     func updateShopProfile(name: String, address: String?, phone: String?) throws {
@@ -359,6 +363,8 @@ final class AppStore {
         if let snapshot = try? repo.widgetSnapshot(shopId: shop.id) {
             WidgetSnapshotWriter.write(snapshot)
         }
+        // Quầy nhân viên: bán xong là tự thử gửi đơn về máy chủ ngay.
+        scheduleAutoSync()
         return receipt
     }
 
@@ -427,6 +433,39 @@ final class AppStore {
         guard let shop = currentShop else { return }
         await clientService.syncOutbox(endpoint: endpoint, shop: shop)
         refreshDerived()
+    }
+
+    private var autoSyncTask: Task<Void, Never>?
+
+    /// Quầy nhân viên tự gửi đơn về máy chủ: khi còn đơn chờ, app tự tìm quầy chủ
+    /// trong Wi-Fi (tối đa ~5 giây mỗi lượt) rồi đồng bộ; chưa gửi hết thì thử lại
+    /// sau 30 giây. Gọi sau khi bán xong, khi mở app/chọn shop và khi app trở lại
+    /// foreground. Máy chủ chỉ nhận khi đang mở Quầy chung.
+    func scheduleAutoSync() {
+        guard isPairedStaff else { return }
+        autoSyncTask?.cancel()
+        autoSyncTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, let shop = self.currentShop else { return }
+                self.refreshDerived()
+                if self.pendingOutboxCount == 0 { return }
+                self.clientService.startBrowsing()
+                var host: DiscoveredShop?
+                for _ in 0..<50 {
+                    if Task.isCancelled { break }
+                    host = self.clientService.discovered.first { $0.name == shop.name }
+                        ?? self.clientService.discovered.first
+                    if host != nil { break }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                self.clientService.stopBrowsing()
+                if let host {
+                    await self.syncNow(endpoint: host.endpoint)
+                }
+                if self.pendingOutboxCount == 0 { return }
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+            }
+        }
     }
 
     // MARK: - Backup (S20)

@@ -310,7 +310,11 @@ enum ReceiptTemplate {
         let blocks = ReceiptLayout.blocks(receipt: receipt)
         let height = ReceiptLayout.height(blocks: blocks, metrics: metrics)
         let size = CGSize(width: width, height: height)
-        return UIGraphicsImageRenderer(size: size).image { ctx in
+        // Bắt buộc scale = 1: mặc định UIGraphicsImageRenderer dùng tỉ lệ màn hình (2x/3x),
+        // ảnh raster sẽ rộng gấp 2–3 lần khổ giấy (576 điểm) và máy in cắt mất mép phải.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             UIColor.white.setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
             ReceiptLayout.draw(blocks: blocks, metrics: metrics)
@@ -520,22 +524,30 @@ final class LANPrinterDiscovery: NSObject, NetServiceBrowserDelegate, NetService
         resolving.removeAll()
     }
 
-    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
-        service.delegate = self
-        resolving.append(service)
-        service.resolve(withTimeout: 5)
+    // Delegate NetService gọi trên main run loop (browser tạo trên MainActor);
+    // nonisolated + assumeIsolated để hết warning conformance của Swift concurrency.
+    nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        MainActor.assumeIsolated {
+            service.delegate = self
+            resolving.append(service)
+            service.resolve(withTimeout: 5)
+        }
     }
 
-    func netServiceDidResolveAddress(_ sender: NetService) {
-        defer { resolving.removeAll { $0 === sender } }
-        guard let hostName = sender.hostName else { return }
-        let host = hostName.hasSuffix(".") ? String(hostName.dropLast()) : hostName
-        // Ưu tiên cổng RAW 9100 cho ESC/POS; IPP (631) không nhận ESC/POS thô nên vẫn dùng 9100.
-        onFound?(DiscoveredLANPrinter(name: sender.name, host: host, port: 9100))
+    nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
+        MainActor.assumeIsolated {
+            defer { resolving.removeAll { $0 === sender } }
+            guard let hostName = sender.hostName else { return }
+            let host = hostName.hasSuffix(".") ? String(hostName.dropLast()) : hostName
+            // Ưu tiên cổng RAW 9100 cho ESC/POS; IPP (631) không nhận ESC/POS thô nên vẫn dùng 9100.
+            onFound?(DiscoveredLANPrinter(name: sender.name, host: host, port: 9100))
+        }
     }
 
-    func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        resolving.removeAll { $0 === sender }
+    nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        MainActor.assumeIsolated {
+            resolving.removeAll { $0 === sender }
+        }
     }
 }
 
@@ -563,7 +575,27 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     ]
 
     var onStateChange: ((CBManagerState) -> Void)?
-    var onDiscovered: ((CBPeripheral, String) -> Void)?
+    /// (peripheral, tên hiển thị, có khả năng là máy in). Thiết bị không giống máy in
+    /// (MacBook, tai nghe, điện thoại…) bị đánh dấu false để màn tìm kiếm ẩn mặc định.
+    var onDiscovered: ((CBPeripheral, String, Bool) -> Void)?
+    /// Khi in tới một máy in đã lưu, chỉ kết nối đúng peripheral này.
+    private var targetIdentifier: UUID?
+
+    /// Nhận diện máy in BLE: quảng bá service máy in đã biết, hoặc tên chứa từ khóa máy in.
+    static func isLikelyPrinter(name: String?, advertisementData: [String: Any]) -> Bool {
+        if let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID],
+           services.contains(where: { knownServices.contains($0) }) {
+            return true
+        }
+        guard let name, !name.isEmpty else { return false }
+        let lowered = name.lowercased()
+        let keywords = ["printer", "xprinter", "xp-", "pos-", "pos58", "pos80", "rpp", "mtp",
+                        "gp-", "pt-", "thermal", "rongta", "hprt", "goojprt", "munbyn", "netum",
+                        "phomemo", "peripage", "jolimark", "sprt", "zj-", "mpt", "p58", "p80",
+                        "58mm", "80mm", "gprinter", "idprt", "sewoo", "bixolon", "epson",
+                        "citizen", "hoin", "kprinter", "blueprinter", "label", "btprinter"]
+        return keywords.contains { lowered.contains($0) }
+    }
 
     var state: CBManagerState { central.state }
 
@@ -583,6 +615,7 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
         }
         self.completion = completion
         self.pendingData = data
+        targetIdentifier = peripheralIdentifier.flatMap { UUID(uuidString: $0) }
         if let peripheralIdentifier, let uuid = UUID(uuidString: peripheralIdentifier),
            let known = central.retrievePeripherals(withIdentifiers: [uuid]).first {
             peripheral = known
@@ -610,54 +643,78 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
         completion?(result)
     }
 
-    func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        onStateChange?(central.state)
-        if central.state != .poweredOn, completion != nil {
-            finish(.failure(.bluetoothUnavailable))
+    // Delegate CoreBluetooth gọi trên main queue (central tạo với queue: .main);
+    // nonisolated + assumeIsolated để hết warning conformance của Swift concurrency.
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        MainActor.assumeIsolated {
+            onStateChange?(central.state)
+            if central.state != .poweredOn, completion != nil {
+                finish(.failure(.bluetoothUnavailable))
+            }
         }
     }
 
-    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+    nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        let name = peripheral.name ?? (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? "Máy in BLE"
-        onDiscovered?(peripheral, name)
+        MainActor.assumeIsolated {
+        let advertisedName = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        let likelyPrinter = Self.isLikelyPrinter(name: advertisedName, advertisementData: advertisementData)
+        onDiscovered?(peripheral, advertisedName ?? "Thiết bị không tên", likelyPrinter)
         if completion != nil, self.peripheral == nil {
+            // Đang in: chỉ nối đúng máy in đích đã lưu; chưa có đích thì chỉ nối thiết bị giống máy in,
+            // tránh nối nhầm MacBook/tai nghe rồi báo lỗi khó hiểu.
+            if let targetIdentifier {
+                guard peripheral.identifier == targetIdentifier else { return }
+            } else {
+                guard likelyPrinter else { return }
+            }
             self.peripheral = peripheral
             peripheral.delegate = self
             central.stopScan()
             central.connect(peripheral, options: nil)
         }
-    }
-
-    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        peripheral.discoverServices(Self.knownServices)
-    }
-
-    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        finish(.failure(.printerNotFound))
-    }
-
-    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        if completion != nil {
-            finish(.failure(.writeFailed))
         }
     }
 
-    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard let services = peripheral.services, !services.isEmpty else {
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        MainActor.assumeIsolated {
+            peripheral.discoverServices(Self.knownServices)
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        MainActor.assumeIsolated {
             finish(.failure(.printerNotFound))
-            return
-        }
-        for service in services {
-            peripheral.discoverCharacteristics(nil, for: service)
         }
     }
 
-    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard let characteristics = service.characteristics else { return }
-        if let writable = characteristics.first(where: { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }) {
-            writeCharacteristic = writable
-            writePendingData()
+    nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        MainActor.assumeIsolated {
+            if completion != nil {
+                finish(.failure(.writeFailed))
+            }
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        MainActor.assumeIsolated {
+            guard let services = peripheral.services, !services.isEmpty else {
+                finish(.failure(.printerNotFound))
+                return
+            }
+            for service in services {
+                peripheral.discoverCharacteristics(nil, for: service)
+            }
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        MainActor.assumeIsolated {
+            guard let characteristics = service.characteristics else { return }
+            if let writable = characteristics.first(where: { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }) {
+                writeCharacteristic = writable
+                writePendingData()
+            }
         }
     }
 
@@ -810,9 +867,9 @@ final class PrintService {
 
     var bluetoothState: CBManagerState { transport.state }
 
-    func startDiscovery(onFound: @escaping (String, String) -> Void) {
-        transport.onDiscovered = { peripheral, name in
-            onFound(peripheral.identifier.uuidString, name)
+    func startDiscovery(onFound: @escaping (String, String, Bool) -> Void) {
+        transport.onDiscovered = { peripheral, name, likelyPrinter in
+            onFound(peripheral.identifier.uuidString, name, likelyPrinter)
         }
         transport.startScan()
     }
@@ -826,7 +883,7 @@ final class PrintService {
     private let lanDiscovery = LANPrinterDiscovery()
 
     /// Một lần tìm cho cả hai đường: Bluetooth BLE và máy in mạng Bonjour.
-    func startUnifiedDiscovery(onBLEFound: @escaping (String, String) -> Void,
+    func startUnifiedDiscovery(onBLEFound: @escaping (String, String, Bool) -> Void,
                                onLANFound: @escaping (DiscoveredLANPrinter) -> Void) {
         startDiscovery(onFound: onBLEFound)
         lanDiscovery.onFound = onLANFound

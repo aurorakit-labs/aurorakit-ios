@@ -114,6 +114,8 @@ struct CreateShopView: View {
                 print("QuayTapHoa: createShop succeeded")
                 #endif
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+                // Đóng màn tạo; RootView hiện popup "Đã tạo cửa hàng" xác nhận thành công.
+                dismiss()
             } catch let error as DomainError {
                 #if DEBUG
                 print("QuayTapHoa: createShop DomainError \(error.code): \(error.userMessage)")

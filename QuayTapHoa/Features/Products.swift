@@ -9,6 +9,22 @@ struct ProductListView: View {
     @State private var showHidden = false
     @State private var showAddProduct = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var showCatalogScanner = false
+    @State private var scannerDenied = false
+    @State private var catalogScanTarget: CatalogScanTarget?
+
+    /// Kết quả quét mã ở màn Sản phẩm: đã có trong kho → mở sửa; chưa có → mở thêm mới với mã điền sẵn.
+    enum CatalogScanTarget: Identifiable {
+        case edit(ProductWithBarcode)
+        case add(barcode: String)
+
+        var id: String {
+            switch self {
+            case .edit(let item): return "edit-\(item.product.id)"
+            case .add(let barcode): return "add-\(barcode)"
+            }
+        }
+    }
 
     /// Tiêu đề lớn kèm nút chức năng ngang hàng: Quét mã để bán ngay, Thêm sản phẩm nổi bật.
     private var headerBar: some View {
@@ -23,7 +39,13 @@ struct ProductListView: View {
             }
             Spacer()
             Button {
-                onStartSelling()
+                // Chủ quầy: quét để thêm/sửa sản phẩm trong kho. Nhân viên: quét để bán.
+                if store.isStaff {
+                    onStartSelling()
+                } else {
+                    scannerDenied = false
+                    showCatalogScanner = true
+                }
             } label: {
                 Image(systemName: "barcode.viewfinder")
                     .font(.title3)
@@ -32,7 +54,7 @@ struct ProductListView: View {
                     .background(AppTheme.palette.selectedBackground)
                     .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
             }
-            .accessibilityLabel("Quét mã để bán hàng")
+            .accessibilityLabel(store.isStaff ? "Quét mã để bán hàng" : "Quét mã vạch để thêm hoặc sửa sản phẩm")
             if !store.isStaff {
                 Button {
                     showAddProduct = true
@@ -58,14 +80,12 @@ struct ProductListView: View {
             headerBar
             List {
                 if store.products.isEmpty {
+                    // Chỉ một nút Thêm ở thanh tiêu đề phía trên; trạng thái trống không lặp lại nút.
                     EmptyStateView(systemImage: "shippingbox",
                                    title: searchText.isEmpty ? "Chưa có sản phẩm" : "Không tìm thấy sản phẩm",
                                    message: searchText.isEmpty
-                                       ? "Thêm sản phẩm đầu tiên để bắt đầu bán hàng."
-                                       : "Thử tìm bằng tên hoặc mã vạch khác.",
-                                   buttonTitle: store.isStaff ? nil : "Thêm sản phẩm") {
-                        showAddProduct = true
-                    }
+                                       ? "Bấm Thêm ở phía trên để tạo sản phẩm đầu tiên, hoặc quét mã vạch để thêm nhanh vào kho."
+                                       : "Thử tìm bằng tên hoặc mã vạch khác.")
                     .listRowBackground(Color.clear)
                 } else {
                     ForEach(store.products) { item in
@@ -130,6 +150,56 @@ struct ProductListView: View {
         .sheet(isPresented: $showAddProduct) {
             NavigationStack { ProductEditView(existing: nil) }
         }
+        .sheet(isPresented: $showCatalogScanner) {
+            NavigationStack {
+                ZStack {
+                    BarcodeScannerView(
+                        onCode: { code in
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            showCatalogScanner = false
+                            handleCatalogScan(code)
+                        },
+                        onPermissionDenied: {
+                            scannerDenied = true
+                            showCatalogScanner = false
+                        }
+                    )
+                    VStack {
+                        Spacer()
+                        Text("Quét mã vạch để thêm sản phẩm vào kho, hoặc mở sản phẩm đã có để sửa")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(AppTheme.space12)
+                            .background(.black.opacity(0.55))
+                            .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                            .padding(AppTheme.space16)
+                    }
+                }
+                .navigationTitle("Quét mã vào kho")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Đóng") { showCatalogScanner = false }
+                    }
+                }
+            }
+        }
+        .sheet(item: $catalogScanTarget) { target in
+            NavigationStack {
+                switch target {
+                case .edit(let item):
+                    ProductEditView(existing: item)
+                case .add(let barcode):
+                    ProductEditView(existing: nil, initialBarcode: barcode)
+                }
+            }
+        }
+        .alert("Chưa có quyền camera", isPresented: $scannerDenied) {
+            Button("Đã hiểu", role: .cancel) {}
+        } message: {
+            Text("Hãy cấp quyền camera trong Cài đặt, hoặc bấm Thêm để nhập mã vạch bằng tay.")
+        }
         .onAppear { store.reloadProducts(search: searchText, includeHidden: showHidden) }
         .alert("Giá đã thay đổi", isPresented: Binding(
             get: { store.pricePrompt != nil },
@@ -143,6 +213,17 @@ struct ProductListView: View {
             }
         }
     }
+
+    /// Quét ở màn Sản phẩm là quét vào kho: mã đã có → mở sửa, mã mới → mở thêm với mã điền sẵn.
+    /// Khác với quét ở luồng bán hàng (thêm vào giỏ).
+    private func handleCatalogScan(_ code: String) {
+        guard let shop = store.currentShop else { return }
+        if let existing = try? store.repo.lookupBarcode(shopId: shop.id, code: code) {
+            catalogScanTarget = .edit(existing)
+        } else {
+            catalogScanTarget = .add(barcode: code)
+        }
+    }
 }
 
 /// S06 Thêm/sửa sản phẩm (Thông tin sản phẩm). Lỗi trùng mã hiển thị tại trường mã.
@@ -150,6 +231,8 @@ struct ProductEditView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var existing: ProductWithBarcode?
+    /// Mã vạch điền sẵn khi thêm mới bằng quét mã ở màn Sản phẩm.
+    var initialBarcode: String = ""
     @State private var name = ""
     @State private var productDescription = ""
     @State private var priceVnd: Int64 = 0
@@ -234,6 +317,8 @@ struct ProductEditView: View {
                 priceVnd = existing.product.priceVnd
                 barcode = existing.barcode ?? ""
                 isHidden = existing.product.isHidden
+            } else if barcode.isEmpty {
+                barcode = initialBarcode
             }
         }
         .sheet(isPresented: $showLabel) {

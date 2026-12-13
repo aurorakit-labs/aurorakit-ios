@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Widget doanh thu/số đơn (page Figma 08 — ngoài S23).
 /// Home Screen: doanh thu hôm nay + biểu đồ 7 ngày + sản phẩm bán chạy, nền gradient Aqua.
-/// Lock Screen mặc định ẩn tiền: chỉ hiện số đơn + biểu đồ mini không kèm số tiền.
+/// Lock Screen: cùng nội dung doanh thu + biểu đồ 7 ngày trong khung accessory iOS cho phép.
 /// Deep link mở đúng shop: quaytaphoa://shop/<id>/revenue.
 struct WidgetSnapshotData: Codable {
     var shopId: String
@@ -287,34 +287,51 @@ struct RevenueWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Lock Screen (ẩn tiền theo mặc định)
+    // MARK: - Lock Screen (cùng nội dung với widget màn hình chính, trong giới hạn kích thước iOS cho phép)
 
     private func lockRectangular(_ snapshot: WidgetSnapshotData) -> some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(snapshot.shopName).font(.headline).lineLimit(1)
-                Text("\(snapshot.orderCount) đơn hôm nay").font(.caption)
-                if let top = snapshot.topProductName, snapshot.topProductQuantity > 0 {
-                    Text("Bán chạy: \(top)").font(.caption2).lineLimit(1)
+                HStack(spacing: 3) {
+                    Image(systemName: "storefront.fill").font(.caption2)
+                    Text(snapshot.shopName).font(.caption.weight(.semibold)).lineLimit(1)
+                }
+                Text(formatVNDCompact(snapshot.revenueVnd))
+                    .font(.title3.bold().monospacedDigit()).lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .widgetAccentable()
+                HStack(spacing: 5) {
+                    Text("\(snapshot.orderCount) đơn").font(.caption2)
+                    if let change = snapshot.changePercent {
+                        Label("\(abs(change))%", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
+                            .font(.caption2.bold())
+                    }
                 }
             }
             Spacer(minLength: 0)
-            RevenueBars(values: snapshot.chartOrderCounts, barColor: .primary, todayColor: .primary, height: 30)
-                .frame(width: 74)
+            RevenueBars(values: snapshot.chartRevenues, barColor: .primary, todayColor: .primary, height: 42)
+                .frame(width: 84)
+                .widgetAccentable()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func lockInline(_ snapshot: WidgetSnapshotData) -> some View {
-        Label("\(snapshot.shopName) · \(snapshot.orderCount) đơn hôm nay", systemImage: "storefront.fill")
+        Label("\(snapshot.shopName) · \(formatVNDCompact(snapshot.revenueVnd)) · \(snapshot.orderCount) đơn", systemImage: "storefront.fill")
     }
 
     private func lockCircular(_ snapshot: WidgetSnapshotData) -> some View {
         ZStack {
             AccessoryWidgetBackground()
             VStack(spacing: 0) {
-                Text("\(snapshot.orderCount)").font(.headline.bold().monospacedDigit())
-                Text("đơn").font(.caption2)
+                Text(formatVNDCompact(snapshot.revenueVnd))
+                    .font(.headline.bold().monospacedDigit())
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                    .widgetAccentable()
+                Text("\(snapshot.orderCount) đơn").font(.caption2)
             }
+            .padding(4)
         }
     }
 
@@ -340,7 +357,7 @@ struct RevenueWidget: Widget {
                 }
         }
         .configurationDisplayName("Doanh thu hôm nay")
-        .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy. Màn hình khóa ẩn số tiền.")
+        .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy — cả trên màn hình chính và màn hình khóa.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline, .accessoryCircular])
     }
 }

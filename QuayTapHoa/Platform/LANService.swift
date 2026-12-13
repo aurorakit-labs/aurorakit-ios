@@ -15,8 +15,8 @@ enum LANTransport {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
             let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()
-            if SecTrustGetCertificateCount(secTrust) > 0,
-               let first = SecTrustGetCertificateAtIndex(secTrust, 0) {
+            if let chain = SecTrustCopyCertificateChain(secTrust) as? [SecCertificate],
+               let first = chain.first {
                 let data = SecCertificateCopyData(first) as Data
                 onPeerFingerprint(Fingerprint.of(data.base64EncodedString()))
             }
