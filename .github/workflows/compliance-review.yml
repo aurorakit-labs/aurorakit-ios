@@ -29,11 +29,14 @@ jobs:
           repository: mjmirza/app-store-compliance
           path: .compliance
 
+      - name: Move playbook outside scan tree
+        run: mv .compliance "$RUNNER_TEMP/compliance"
+
       - name: Run compliance guard
         id: guard
         run: |
           set +e
-          bash .compliance/agent-os/hooks/app-store-compliance-guard.sh . > guard-report.txt 2>&1
+          bash "$RUNNER_TEMP/compliance/agent-os/hooks/app-store-compliance-guard.sh" . > guard-report.txt 2>&1
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           grep -E "Summary\.|BLOCKED|CLEAR" guard-report.txt || true
 
