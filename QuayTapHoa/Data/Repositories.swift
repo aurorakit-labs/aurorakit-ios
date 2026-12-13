@@ -63,15 +63,69 @@ public struct StoreRepository {
 
     // MARK: - Tài khoản nhận VietQR
 
+    /// Tài khoản đang dùng của shop (dùng tạo QR và đồng bộ LAN); nil khi chưa cấu hình.
     public func paymentAccount(shopId: String) throws -> PaymentAccountConfig? {
-        try queue.read { try PaymentAccountRecord.fetchOne($0, key: shopId)?.domain }
+        try queue.read { db in
+            try PaymentAccountRecord.fetchOne(db, sql: """
+                SELECT * FROM payment_account WHERE shopId = ? ORDER BY isActive DESC, updatedAtUtc DESC LIMIT 1
+                """, arguments: [shopId])?.domain
+        }
     }
 
+    /// Mọi tài khoản nhận tiền của shop: đang dùng trước, rồi mới cập nhật trước.
+    public func paymentAccounts(shopId: String) throws -> [PaymentAccountConfig] {
+        try queue.read { db in
+            try PaymentAccountRecord.fetchAll(db, sql: """
+                SELECT * FROM payment_account WHERE shopId = ? ORDER BY isActive DESC, updatedAtUtc DESC
+                """, arguments: [shopId]).map(\.domain)
+        }
+    }
+
+    /// Lưu một tài khoản (thêm mới hoặc sửa theo id). Tài khoản đầu tiên của shop tự thành đang dùng;
+    /// lưu với isActive = true sẽ tắt trạng thái đang dùng của các tài khoản còn lại trong cùng transaction.
     public func savePaymentAccount(_ config: PaymentAccountConfig) throws {
         var normalized = config.normalized
         normalized.updatedAtUtc = TimeUtil.nowMs()
         try normalized.validate()
-        try queue.write { try PaymentAccountRecord(normalized).save($0) }
+        try queue.write { db in
+            let existingCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM payment_account WHERE shopId = ?",
+                                                 arguments: [normalized.shopId]) ?? 0
+            if existingCount == 0 { normalized.isActive = true }
+            if normalized.isActive {
+                try db.execute(sql: "UPDATE payment_account SET isActive = 0 WHERE shopId = ? AND id != ?",
+                               arguments: [normalized.shopId, normalized.id])
+            }
+            try PaymentAccountRecord(normalized).save(db)
+            // Không bao giờ để shop có tài khoản mà không có tài khoản đang dùng.
+            let activeCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM payment_account WHERE shopId = ? AND isActive = 1",
+                                               arguments: [normalized.shopId]) ?? 0
+            if activeCount == 0 {
+                try db.execute(sql: "UPDATE payment_account SET isActive = 1 WHERE id = ?", arguments: [normalized.id])
+            }
+        }
+    }
+
+    /// Chọn tài khoản đang dùng cho shop.
+    public func setActivePaymentAccount(id: String, shopId: String) throws {
+        try queue.write { db in
+            try db.execute(sql: "UPDATE payment_account SET isActive = 0 WHERE shopId = ?", arguments: [shopId])
+            try db.execute(sql: "UPDATE payment_account SET isActive = 1, updatedAtUtc = ? WHERE id = ? AND shopId = ?",
+                           arguments: [TimeUtil.nowMs(), id, shopId])
+        }
+    }
+
+    /// Xóa một tài khoản; xóa trúng tài khoản đang dùng thì tài khoản còn lại mới nhất thành đang dùng.
+    public func deletePaymentAccount(id: String) throws {
+        try queue.write { db in
+            guard let record = try PaymentAccountRecord.fetchOne(db, key: id) else { return }
+            try record.delete(db)
+            if record.isActive {
+                try db.execute(sql: """
+                    UPDATE payment_account SET isActive = 1 WHERE id = (
+                        SELECT id FROM payment_account WHERE shopId = ? ORDER BY updatedAtUtc DESC LIMIT 1)
+                    """, arguments: [record.shopId])
+            }
+        }
     }
 
     public func deletePaymentAccount(shopId: String) throws {
@@ -80,15 +134,18 @@ public struct StoreRepository {
         }
     }
 
+    /// Nhân viên nhận tài khoản đang dùng từ máy chủ: thay toàn bộ danh sách local bằng bản đồng bộ
+    /// (id cố định theo shop để lần đồng bộ sau cập nhật đúng dòng, không nhân bản).
     private func applyPaymentAccount(_ db: Database, shopId: String, config: PaymentAccountConfig?, included: Bool) throws {
         guard included else { return }
+        try db.execute(sql: "DELETE FROM payment_account WHERE shopId = ?", arguments: [shopId])
         if let config {
             var normalized = config.normalized
+            normalized.id = "lan-\(shopId)"
             normalized.shopId = shopId
+            normalized.isActive = true
             try normalized.validate()
             try PaymentAccountRecord(normalized).save(db)
-        } else {
-            try db.execute(sql: "DELETE FROM payment_account WHERE shopId = ?", arguments: [shopId])
         }
     }
 
@@ -840,7 +897,10 @@ public struct StoreRepository {
                                               productDescription: product.productDescription,
                                               barcodes: codes, isHidden: product.isHidden, revision: product.revision))
             }
-            let paymentAccount = try PaymentAccountRecord.fetchOne(db, key: shopId)?.domain
+            // Đồng bộ LAN chỉ gửi tài khoản đang dùng; nhân viên không nhận danh sách dự phòng của chủ quầy.
+            let paymentAccount = try PaymentAccountRecord.fetchOne(db, sql: """
+                SELECT * FROM payment_account WHERE shopId = ? ORDER BY isActive DESC, updatedAtUtc DESC LIMIT 1
+                """, arguments: [shopId])?.domain
             return CatalogSnapshotPayload(revision: shop.catalogRevision, products: dtos,
                                           shopProfile: ShopProfileDTO(shop: shop.domain),
                                           counterCode: assignedCounterCode,
@@ -1014,6 +1074,16 @@ public struct StoreRepository {
             for cancellation in file.cancellations { try CancellationRecord(cancellation).insert(db) }
             for profile in file.printerProfiles { try PrinterProfileRecord(profile).insert(db) }
             for account in file.paymentAccounts { try PaymentAccountRecord(account.normalized).insert(db) }
+            // Sau restore mỗi shop phải có đúng một tài khoản đang dùng (backup cũ/mới đều thỏa sau bước này).
+            for shop in file.shops {
+                let accounts = try PaymentAccountRecord.fetchAll(db, sql: """
+                    SELECT * FROM payment_account WHERE shopId = ? ORDER BY isActive DESC, updatedAtUtc DESC
+                    """, arguments: [shop.id])
+                for (index, var account) in accounts.enumerated() where account.isActive != (index == 0) {
+                    account.isActive = index == 0
+                    try account.update(db)
+                }
+            }
             for shop in file.shops { try refreshWidgetSnapshot(db, shop: shop) }
         }
     }
