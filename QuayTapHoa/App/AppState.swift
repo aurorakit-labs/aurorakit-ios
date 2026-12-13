@@ -25,7 +25,10 @@ final class AppStore {
     var products: [ProductWithBarcode] = []
     var pendingOutboxCount: Int = 0
     var todayRevenue: StoreRepository.DayRevenue?
+    /// Tài khoản nhận VietQR đang dùng (tạo QR + đồng bộ LAN).
     var paymentAccount: PaymentAccountConfig?
+    /// Mọi tài khoản nhận tiền của shop hiện tại, đang dùng đứng đầu.
+    var paymentAccounts: [PaymentAccountConfig] = []
     var errorMessage: String?
     /// Tên cửa hàng vừa tạo thành công; RootView hiện popup xác nhận rồi xóa.
     var shopCreatedNotice: String?
@@ -134,7 +137,7 @@ final class AppStore {
         if role == .owner {
             UserDefaults.standard.set("Q01", forKey: Self.counterCodeKey(shopId: shop.id))
         }
-        paymentAccount = try? repo.paymentAccount(shopId: shop.id)
+        reloadPaymentAccounts(shopId: shop.id)
         reloadCart()
         reloadProducts()
         refreshDerived()
@@ -179,16 +182,36 @@ final class AppStore {
         if let updated = shops.first(where: { $0.id == shop.id }) { selectShop(updated) }
     }
 
+    func reloadPaymentAccounts(shopId: String) {
+        paymentAccounts = (try? repo.paymentAccounts(shopId: shopId)) ?? []
+        paymentAccount = paymentAccounts.first(where: \.isActive) ?? paymentAccounts.first
+    }
+
     func savePaymentAccount(_ config: PaymentAccountConfig) throws {
         guard !isStaff else { throw DomainError.permissionDenied }
         try repo.savePaymentAccount(config)
-        paymentAccount = try? repo.paymentAccount(shopId: config.shopId)
+        reloadPaymentAccounts(shopId: config.shopId)
+    }
+
+    func activatePaymentAccount(id: String) throws {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        guard !isStaff else { throw DomainError.permissionDenied }
+        try repo.setActivePaymentAccount(id: id, shopId: shop.id)
+        reloadPaymentAccounts(shopId: shop.id)
+    }
+
+    func deletePaymentAccount(id: String) throws {
+        guard let shop = currentShop else { throw DomainError.shopNotFound }
+        guard !isStaff else { throw DomainError.permissionDenied }
+        try repo.deletePaymentAccount(id: id)
+        reloadPaymentAccounts(shopId: shop.id)
     }
 
     func deletePaymentAccount() throws {
         guard let shop = currentShop else { throw DomainError.shopNotFound }
         guard !isStaff else { throw DomainError.permissionDenied }
         try repo.deletePaymentAccount(shopId: shop.id)
+        paymentAccounts = []
         paymentAccount = nil
     }
 
@@ -301,6 +324,14 @@ final class AppStore {
         cartLines = (try? repo.setCartLineQuantity(lineId: lineId, quantity: quantity)) ?? cartLines
     }
 
+    /// Cộng delta vào số lượng hiện tại của dòng (đọc từ cartLines mới nhất) để bấm nhanh
+    /// hoặc quét liên tiếp không ghi đè nhau bằng số lượng cũ chụp từ giao diện.
+    /// Kết quả ≤ 0 xóa dòng — giữ quy tắc số lượng tối thiểu hiện có (setCartLineQuantity).
+    func adjustQuantity(lineId: String, delta: Int64) {
+        guard let line = cartLines.first(where: { $0.id == lineId }) else { return }
+        setQuantity(lineId: lineId, quantity: line.quantity + delta)
+    }
+
     func clearCart() {
         guard let cart else { return }
         try? repo.clearCart(cartId: cart.id)
@@ -405,6 +436,8 @@ final class AppStore {
         let today = TimeUtil.businessDate(timezoneId: shop.timezone)
         todayRevenue = try? repo.dayRevenue(shopId: shop.id, businessDate: today)
         pendingOutboxCount = (try? repo.pendingOutboxCount(shopId: shop.id)) ?? 0
+        // Đồng bộ LAN có thể vừa đổi tài khoản nhận tiền đang dùng (nhân viên nhận từ máy chủ).
+        reloadPaymentAccounts(shopId: shop.id)
     }
 
     func pendingOrderIds() -> Set<String> {
