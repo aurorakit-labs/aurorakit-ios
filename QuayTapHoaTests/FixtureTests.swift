@@ -438,6 +438,17 @@ final class FixtureTests: XCTestCase {
         XCTAssertNil(Money.parse("abc"))
     }
 
+    func testMoneyCompactFormatting() {
+        XCTAssertEqual(Money.compact(0), "0 đ")
+        XCTAssertEqual(Money.compact(57500), "57.500 đ")
+        XCTAssertEqual(Money.compact(999_999), "999.999 đ")
+        XCTAssertEqual(Money.compact(1_000_000), "1 tr")
+        XCTAssertEqual(Money.compact(7_200_000), "7,2 tr")
+        XCTAssertEqual(Money.compact(12_500_000), "12,5 tr")
+        XCTAssertEqual(Money.compact(1_250_000_000), "1,3 tỷ")
+        XCTAssertEqual(Money.compact(-7_200_000), "-7,2 tr")
+    }
+
     func testMoneyGroupedInputWhileTyping() {
         // Định dạng ngay khi gõ: nhóm hàng nghìn, bỏ ký tự lạ và số 0 đầu.
         XCTAssertEqual(Money.groupedInput(""), "")

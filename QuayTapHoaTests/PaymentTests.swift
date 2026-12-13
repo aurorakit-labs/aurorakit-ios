@@ -156,4 +156,83 @@ final class PaymentTests: XCTestCase {
         XCTAssertFalse(BLEPrinterTransport.isLikelyPrinter(name: nil, advertisementData: [:]))
         XCTAssertFalse(BLEPrinterTransport.isLikelyPrinter(name: "", advertisementData: [:]))
     }
+
+    /// Cổng in từ Bonjour: _pdl-datastream dùng cổng đã đăng ký, _ipp/_printer dùng 9100.
+    func testLANPrinterPrintPort() {
+        XCTAssertEqual(LANPrinterDiscovery.printPort(serviceType: "_pdl-datastream._tcp", resolvedPort: 9100), 9100)
+        XCTAssertEqual(LANPrinterDiscovery.printPort(serviceType: "_pdl-datastream._tcp.", resolvedPort: 9101), 9101)
+        XCTAssertEqual(LANPrinterDiscovery.printPort(serviceType: "_ipp._tcp", resolvedPort: 631), 9100)
+        XCTAssertEqual(LANPrinterDiscovery.printPort(serviceType: "_printer._tcp", resolvedPort: 515), 9100)
+        XCTAssertEqual(LANPrinterDiscovery.printPort(serviceType: "_pdl-datastream._tcp", resolvedPort: 0), 9100)
+    }
+
+    /// Tìm ngân hàng: tên viết tắt, tên không dấu và BIN đều ra đúng ngân hàng.
+    func testBankSearchFindsMBAndTechcombank() {
+        XCTAssertEqual(VietQRBanks.search("MB").first?.bin, "970422")
+        XCTAssertEqual(VietQRBanks.search("quan doi").first?.bin, "970422")
+        XCTAssertEqual(VietQRBanks.search("Techcombank").first?.bin, "970407")
+        XCTAssertEqual(VietQRBanks.search("ky thuong").first?.bin, "970407")
+        XCTAssertEqual(VietQRBanks.search("970422").first?.shortName, "MB Bank")
+        XCTAssertTrue(VietQRBanks.search("ngan hang khong ton tai xyz").isEmpty)
+        XCTAssertEqual(VietQRBanks.search("").count, VietQRBanks.common.count)
+    }
+
+    /// Payload VietQR mang đúng BIN của ngân hàng đã chọn (MB, Techcombank).
+    func testVietQRPayloadCarriesSelectedBankBin() throws {
+        let mb = PaymentAccountConfig(shopId: "s", bankBin: "970422", bankName: "MB Bank",
+                                      accountNumber: "0123456789", accountName: "NGUYEN VAN A")
+        let mbPayload = try VietQR.payload(config: mb, amountVnd: 57_500, content: "HD20261214Q010001")
+        XCTAssertTrue(mbPayload.contains("0006970422"))
+        XCTAssertTrue(mbPayload.contains("540557500"))
+
+        let tcb = PaymentAccountConfig(shopId: "s", bankBin: "970407", bankName: "Techcombank",
+                                       accountNumber: "19036668889999", accountName: "NGUYEN VAN A")
+        let tcbPayload = try VietQR.payload(config: tcb, amountVnd: 57_500, content: "HD20261214Q010001")
+        XCTAssertTrue(tcbPayload.contains("0006970407"))
+        XCTAssertTrue(tcbPayload.contains("19036668889999"))
+    }
+
+    /// Backup/LAN bản cũ chưa có id/isActive vẫn giải mã được và được coi là tài khoản đang dùng.
+    func testLegacyPaymentAccountDecodesAsActive() throws {
+        let json = """
+        {"shopId":"shop-9","bankBin":"970422","bankName":"MB Bank","accountNumber":"0123456789","accountName":"NGUYEN VAN A","enabled":true,"updatedAtUtc":123}
+        """
+        let decoded = try JSONDecoder().decode(PaymentAccountConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.id, "pa-shop-9")
+        XCTAssertTrue(decoded.isActive)
+        XCTAssertEqual(decoded.bankBin, "970422")
+    }
+
+    /// Nhiều tài khoản: tài khoản đầu tự đang dùng, đổi tài khoản đang dùng, xóa tài khoản
+    /// đang dùng thì tài khoản còn lại thành đang dùng; QR luôn theo tài khoản đang dùng.
+    func testMultiplePaymentAccountsSwitchActive() throws {
+        let db = try AppDatabase(inMemory: true)
+        let repo = StoreRepository(db: db)
+        let shop = try repo.createShop(name: "Tạp hóa Minh Anh")
+
+        let mb = PaymentAccountConfig(shopId: shop.id, bankBin: "970422", bankName: "MB Bank",
+                                      accountNumber: "0123456789", accountName: "NGUYEN VAN A")
+        try repo.savePaymentAccount(mb)
+        XCTAssertEqual(try repo.paymentAccount(shopId: shop.id)?.bankBin, "970422")
+        XCTAssertEqual(try repo.paymentAccounts(shopId: shop.id).count, 1)
+        XCTAssertTrue(try repo.paymentAccounts(shopId: shop.id)[0].isActive)
+
+        let tcb = PaymentAccountConfig(shopId: shop.id, bankBin: "970407", bankName: "Techcombank",
+                                       accountNumber: "19036668889999", accountName: "NGUYEN VAN A")
+        try repo.savePaymentAccount(tcb)
+        XCTAssertEqual(try repo.paymentAccounts(shopId: shop.id).count, 2)
+        // Chưa chọn dùng TCB thì MB vẫn là tài khoản tạo QR.
+        XCTAssertEqual(try repo.paymentAccount(shopId: shop.id)?.bankBin, "970422")
+
+        try repo.setActivePaymentAccount(id: tcb.id, shopId: shop.id)
+        let active = try repo.paymentAccount(shopId: shop.id)
+        XCTAssertEqual(active?.bankBin, "970407")
+        let payload = try VietQR.payload(config: try XCTUnwrap(active), amountVnd: 10_000, content: "HD1")
+        XCTAssertTrue(payload.contains("0006970407"))
+
+        try repo.deletePaymentAccount(id: tcb.id)
+        XCTAssertEqual(try repo.paymentAccounts(shopId: shop.id).count, 1)
+        XCTAssertEqual(try repo.paymentAccount(shopId: shop.id)?.bankBin, "970422")
+        XCTAssertTrue(try repo.paymentAccounts(shopId: shop.id)[0].isActive)
+    }
 }
