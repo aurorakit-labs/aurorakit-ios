@@ -58,6 +58,7 @@ jobs:
 
       - name: Build and test
         run: |
+          set -o pipefail
           xcodebuild test \
             -project QuayTapHoa.xcodeproj \
             -scheme QuayTapHoa \
