@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// S05 Danh mục sản phẩm. Tìm kiếm debounce ~200ms, hủy truy vấn cũ.
 struct ProductListView: View {
@@ -12,6 +13,7 @@ struct ProductListView: View {
     @State private var showCatalogScanner = false
     @State private var scannerDenied = false
     @State private var catalogScanTarget: CatalogScanTarget?
+    @State private var showBulkImport = false
 
     /// Kết quả quét mã ở màn Sản phẩm: đã có trong kho → mở sửa; chưa có → mở thêm mới với mã điền sẵn.
     enum CatalogScanTarget: Identifiable {
@@ -56,6 +58,17 @@ struct ProductListView: View {
             }
             .accessibilityLabel(store.isStaff ? "Quét mã để bán hàng" : "Quét mã vạch để thêm hoặc sửa sản phẩm")
             if !store.isStaff {
+                Button {
+                    showBulkImport = true
+                } label: {
+                    Image(systemName: "square.and.arrow.down.on.square")
+                        .font(.title3)
+                        .frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+                        .foregroundStyle(AppTheme.palette.selectedText)
+                        .background(AppTheme.palette.selectedBackground)
+                        .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
+                }
+                .accessibilityLabel("Nhập sản phẩm theo lô bằng file mẫu")
                 Button {
                     showAddProduct = true
                 } label: {
@@ -149,6 +162,9 @@ struct ProductListView: View {
         }
         .sheet(isPresented: $showAddProduct) {
             NavigationStack { ProductEditView(existing: nil) }
+        }
+        .sheet(isPresented: $showBulkImport) {
+            NavigationStack { BulkImportView() }
         }
         .sheet(isPresented: $showCatalogScanner) {
             NavigationStack {
@@ -488,5 +504,172 @@ final class ShareFileItemSource: NSObject, UIActivityItemSource {
     func activityViewController(_ activityViewController: UIActivityViewController,
                                 dataTypeIdentifierForActivityType activityType: UIActivity.ActivityType?) -> String {
         url.pathExtension.lowercased() == "pdf" ? "com.adobe.pdf" : "public.data"
+    }
+}
+
+/// Nhập sản phẩm theo lô: chỉ theo file mẫu CSV của app (domain-v1 §20).
+/// Tải mẫu → điền bằng Excel/Sheets → chọn file → xem trước → nhập.
+struct BulkImportView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var showFileImporter = false
+    @State private var parseResult: BulkImportParseResult?
+    @State private var fileName: String?
+    @State private var updateExisting = false
+    @State private var isImporting = false
+    @State private var outcome: StoreRepository.BulkImportOutcome?
+    @State private var shareFile: ShareableFile?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Text("1. Tải file mẫu, mở bằng Excel hoặc Google Sheets.\n2. Giữ nguyên dòng tiêu đề, điền sản phẩm bên dưới (giá là số nguyên VND, mã vạch giữ số 0 ở đầu).\n3. Lưu dạng CSV rồi chọn file ở đây để nhập.")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                SecondaryButton(title: "Tải file mẫu (CSV)", systemImage: "arrow.down.doc") {
+                    let data = Data(ProductCSV.templateText.utf8)
+                    if let url = ShareFileWriter.write(data, fileName: "mau-nhap-san-pham.csv") {
+                        shareFile = ShareableFile(url: url)
+                    } else {
+                        errorMessage = "Không tạo được file mẫu. Hãy thử lại."
+                    }
+                }
+                SecondaryButton(title: fileName.map { "File đã chọn: \($0)" } ?? "Chọn file CSV đã điền",
+                                systemImage: "doc.badge.plus") {
+                    showFileImporter = true
+                }
+            } header: {
+                Text("Cách nhập theo lô")
+            }
+
+            if let parseResult {
+                Section {
+                    if parseResult.headerValid {
+                        Label("\(parseResult.rows.count) dòng hợp lệ sẵn sàng nhập",
+                              systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(AppTheme.palette.success)
+                    }
+                    ForEach(Array(parseResult.errors.enumerated()), id: \.offset) { _, message in
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.palette.error)
+                    }
+                    ForEach(Array(parseResult.rows.prefix(20).enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: AppTheme.space8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.name).font(.body.weight(.medium))
+                                Text(row.barcode.map { "Mã: \($0)" } ?? "Không có mã vạch")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(AppTheme.palette.textSecondary)
+                            }
+                            Spacer()
+                            MoneyText(vnd: row.priceVnd, font: .money(.body))
+                        }
+                    }
+                    if parseResult.rows.count > 20 {
+                        Text("… và \(parseResult.rows.count - 20) sản phẩm nữa.")
+                            .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                } header: {
+                    Text("Xem trước")
+                }
+
+                if !parseResult.rows.isEmpty {
+                    Section {
+                        Toggle("Cập nhật sản phẩm đã có (theo mã vạch)", isOn: $updateExisting)
+                        Text(updateExisting
+                             ? "Dòng trùng mã vạch sẽ cập nhật tên, giá và mô tả của sản phẩm đã có."
+                             : "Dòng trùng mã vạch với sản phẩm đã có sẽ bị bỏ qua.")
+                            .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        PrimaryButton(title: "Nhập \(parseResult.rows.count) sản phẩm",
+                                      systemImage: "square.and.arrow.down.on.square",
+                                      isLoading: isImporting) {
+                            runImport()
+                        }
+                        .disabled(isImporting)
+                    }
+                }
+            }
+
+            if let outcome {
+                Section {
+                    Label("Đã thêm mới \(outcome.added) sản phẩm", systemImage: "plus.circle.fill")
+                        .foregroundStyle(AppTheme.palette.success)
+                    if outcome.updated > 0 {
+                        Label("Đã cập nhật \(outcome.updated) sản phẩm", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                            .foregroundStyle(AppTheme.palette.selectedText)
+                    }
+                    ForEach(Array(outcome.skipped.enumerated()), id: \.offset) { _, message in
+                        Label(message, systemImage: "minus.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.palette.accentOrange)
+                    }
+                    PrimaryButton(title: "Xong", systemImage: "checkmark") { dismiss() }
+                } header: {
+                    Text("Kết quả nhập")
+                }
+            }
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Nhập sản phẩm theo lô")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Đóng") { dismiss() }
+            }
+        }
+        .fileImporter(isPresented: $showFileImporter,
+                      allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
+            handlePickedFile(result)
+        }
+        .sheet(item: $shareFile) { file in
+            ShareSheetView(url: file.url, subject: "File mẫu nhập sản phẩm Quầy Tạp Hóa")
+        }
+        .alert("Không nhập được", isPresented: Binding(get: { errorMessage != nil },
+                                                       set: { if !$0 { errorMessage = nil } })) {
+            Button("Đóng", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private func handlePickedFile(_ result: Result<URL, Error>) {
+        outcome = nil
+        switch result {
+        case .failure(let error):
+            errorMessage = "Không mở được file: \(error.localizedDescription)"
+        case .success(let url):
+            fileName = url.lastPathComponent
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else {
+                errorMessage = "Không đọc được nội dung file. Hãy chọn lại file CSV."
+                return
+            }
+            let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16)
+            guard let text else {
+                errorMessage = "File không đọc được dạng chữ. Hãy lưu lại dạng CSV UTF-8 rồi chọn lại."
+                return
+            }
+            parseResult = ProductCSV.parse(text)
+        }
+    }
+
+    private func runImport() {
+        guard let parseResult, !parseResult.rows.isEmpty else { return }
+        isImporting = true
+        Task {
+            // Cho vòng xoay hiện rõ trước khi ghi DB.
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            do {
+                outcome = try store.importProducts(rows: parseResult.rows, updateExisting: updateExisting)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } catch {
+                errorMessage = (error as? DomainError)?.userMessage ?? error.localizedDescription
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+            }
+            isImporting = false
+        }
     }
 }

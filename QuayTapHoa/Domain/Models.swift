@@ -459,8 +459,7 @@ public struct PrinterProfile: Codable, Equatable, Hashable, Identifiable, Sendab
     public init(id: String = UUID().uuidString, shopId: String, displayName: String,
                 paperWidthMm: Int64 = 58, transport: String = "ble", modelName: String = "",
                 encodingFallback: String = "bitmap", peripheralIdentifier: String? = nil,
-                host: String? = nil, port: Int64 = 9100, isEmulator: Bool = false) {
-        self.id = id
+                host: String? = nil, port: Int64 = 9100, isEmulator: Bool = false) {        self.id = id
         self.shopId = shopId
         self.displayName = displayName
         self.paperWidthMm = paperWidthMm
@@ -477,6 +476,19 @@ public struct PrinterProfile: Codable, Equatable, Hashable, Identifiable, Sendab
     public var endpointDescription: String {
         if isLAN { return "\(host ?? ""):\(port)" }
         return "Bluetooth LE"
+    }
+
+    /// Suy khổ giấy từ tên máy in để phiếu fit ngay lần đầu: model 80mm thường có "80" trong tên,
+    /// model 58mm phổ biến (XP-Q200, MTP-2, RPP02, PT-210...) liệt kê rõ. Không rõ thì LAN 80, BLE 58.
+    public static func inferredPaperWidthMm(name: String, transport: String) -> Int64 {
+        let lower = name.lowercased()
+        // Kiểm tra 58mm trước và từ khóa 80mm phải cụ thể: "POS-580" là máy 58mm
+        // (chứa "58") chứ không phải 80mm dù tên có dãy "80".
+        let keywords58 = ["58", "q200", "mtp-2", "rpp02", "pt-210", "pos-58", "58mm", "mpt-ii"]
+        let keywords80 = ["80c", "80mm", "pos80", "pos-80", "xp-80", "rp80", "q80", "-80", "80-"]
+        if keywords58.contains(where: { lower.contains($0) }) { return 58 }
+        if keywords80.contains(where: { lower.contains($0) }) { return 80 }
+        return transport == "lan" ? 80 : 58
     }
 
     private enum CodingKeys: String, CodingKey {
