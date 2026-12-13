@@ -634,19 +634,25 @@ final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
         onStateChange?(.searching)
         for type in Self.serviceTypes {
             let browser = NWBrowser(for: .bonjour(type: type, domain: nil), using: NWParameters())
+            // Handler của NWBrowser là nonisolated nhưng browser chạy trên hàng đợi chính
+            // (start(queue: .main)) nên assumeIsolated là đúng và giữ thứ tự sự kiện.
             browser.stateUpdateHandler = { [weak self] state in
-                self?.handleState(state, type: type)
+                MainActor.assumeIsolated {
+                    self?.handleState(state, type: type)
+                }
             }
             browser.browseResultsChangedHandler = { [weak self] _, changes in
-                guard let self else { return }
-                for change in changes {
-                    switch change {
-                    case .added(let result):
-                        self.handleAdded(result)
-                    case .removed(let result):
-                        self.handleRemoved(result)
-                    default:
-                        break
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for change in changes {
+                        switch change {
+                        case .added(let result):
+                            self.handleAdded(result)
+                        case .removed(let result):
+                            self.handleRemoved(result)
+                        default:
+                            break
+                        }
                     }
                 }
             }
@@ -708,7 +714,7 @@ final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
 
     /// Cổng in ESC/POS thô: _pdl-datastream dùng đúng cổng đã đăng ký (thường 9100);
     /// _ipp/_printer quảng bá cổng IPP/LPD không nhận ESC/POS thô nên dùng 9100.
-    static func printPort(serviceType: String, resolvedPort: Int) -> Int64 {
+    nonisolated static func printPort(serviceType: String, resolvedPort: Int) -> Int64 {
         if normalizedType(serviceType) == "_pdl-datastream._tcp", resolvedPort > 0 {
             return Int64(resolvedPort)
         }
@@ -716,7 +722,7 @@ final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
     }
 
     /// NetService.type có dấu chấm cuối ("_ipp._tcp."), NWBrowser thì không — chuẩn hóa để khớp khóa.
-    static func normalizedType(_ type: String) -> String {
+    nonisolated static func normalizedType(_ type: String) -> String {
         type.hasSuffix(".") ? String(type.dropLast()) : type
     }
 
@@ -749,50 +755,61 @@ final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
     }
 
     /// Dự phòng khi NetService không resolve được: kết nối tới service endpoint để lấy IP/cổng thật.
+    /// Mọi cập nhật trạng thái đều qua MainActor (hộp trạng thái ResolveConnectionState)
+    /// để handler nonisolated của NWConnection không chạm trực tiếp dữ liệu MainActor.
     private func resolveViaConnection(name: String, type: String, domain: String) {
         let endpoint = NWEndpoint.service(name: name, type: type, domain: domain, interface: nil)
         let connection = NWConnection(to: endpoint, using: .tcp)
-        var finished = false
-        func finish(_ printer: DiscoveredLANPrinter?) {
-            guard !finished else { return }
-            finished = true
-            connection.cancel()
-            if let printer {
-                announced["\(name)|\(Self.normalizedType(type))"] = printer
-                log.info("Resolve qua kết nối \(name, privacy: .public) → \(printer.host, privacy: .public):\(printer.port)")
-                onFound?(printer)
-            } else {
-                log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
-            }
-        }
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready:
-                if case .hostPort(let host, let port) = connection.currentPath?.remoteEndpoint {
-                    let hostText: String
-                    switch host {
-                    case .name(let name, _): hostText = name
-                    case .ipv4(let address): hostText = "\(address)"
-                    case .ipv6(let address): hostText = "\(address)"
-                    @unknown default: hostText = "\(host)"
+        let resolveState = ResolveConnectionState()
+        connection.stateUpdateHandler = { [weak self] connState in
+            Task { @MainActor in
+                guard let self, !resolveState.finished else { return }
+                switch connState {
+                case .ready:
+                    resolveState.finished = true
+                    let remote = connection.currentPath?.remoteEndpoint
+                    connection.cancel()
+                    if case .hostPort(let host, let port) = remote {
+                        let hostText: String
+                        switch host {
+                        case .name(let hostName, _): hostText = hostName
+                        case .ipv4(let address): hostText = "\(address)"
+                        case .ipv6(let address): hostText = "\(address)"
+                        @unknown default: hostText = "\(host)"
+                        }
+                        let printer = DiscoveredLANPrinter(
+                            name: name, host: hostText,
+                            port: Self.printPort(serviceType: type, resolvedPort: Int(port.rawValue)),
+                            serviceType: type)
+                        announced["\(name)|\(Self.normalizedType(type))"] = printer
+                        log.info("Resolve qua kết nối \(name, privacy: .public) → \(printer.host, privacy: .public):\(printer.port)")
+                        onFound?(printer)
+                    } else {
+                        log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
                     }
-                    finish(DiscoveredLANPrinter(name: name, host: hostText,
-                                                port: Self.printPort(serviceType: type, resolvedPort: Int(port.rawValue)),
-                                                serviceType: type))
-                } else {
-                    finish(nil)
+                case .failed, .cancelled:
+                    resolveState.finished = true
+                    connection.cancel()
+                    log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
+                default:
+                    break
                 }
-            case .failed, .cancelled:
-                finish(nil)
-            default:
-                break
             }
         }
         connection.start(queue: .main)
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
-            finish(nil)
+            guard let self, !resolveState.finished else { return }
+            resolveState.finished = true
+            connection.cancel()
+            log.error("Resolve \(name, privacy: .public) (\(type, privacy: .public)) quá thời gian chờ 5 giây")
         }
+    }
+
+    /// Hộp trạng thái cho một lần resolve qua kết nối; chỉ chạm trên MainActor.
+    @MainActor
+    private final class ResolveConnectionState {
+        var finished = false
     }
 }
 
