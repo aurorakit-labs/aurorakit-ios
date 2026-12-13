@@ -104,6 +104,19 @@ enum OrderExportPDF {
         OrderExport.productsText(lines: detail.lines)
     }
 
+    /// Dòng phụ chi tiết đối soát: quầy, SĐT khách, giảm giá, nội dung CK, lý do hủy (khi có).
+    private static func metaLine(detail: OrderDetail) -> String {
+        let order = detail.order
+        var parts = ["Quầy \(order.counterCode)"]
+        if let phone = order.customerPhone, !phone.isEmpty { parts.append("SĐT \(phone)") }
+        if order.discountVnd > 0 { parts.append("Giảm \(Money.format(order.discountVnd))") }
+        if order.paymentMethod != .cash, let reference = order.paymentReference, !reference.isEmpty {
+            parts.append("Nội dung CK: \(reference)")
+        }
+        if let cancellation = detail.cancellation { parts.append("Lý do hủy: \(cancellation.reason)") }
+        return parts.joined(separator: " · ")
+    }
+
     private static func rowHeight(detail: OrderDetail, timezoneId: String) -> CGFloat {
         let font = UIFont.systemFont(ofSize: 9)
         var mainHeight: CGFloat = 12
@@ -114,6 +127,10 @@ enum OrderExportPDF {
         let products = productsLine(detail: detail)
         if !products.isEmpty {
             height += textHeight(products, font: .systemFont(ofSize: 8), width: contentWidth - 12) + 2
+        }
+        let meta = metaLine(detail: detail)
+        if !meta.isEmpty {
+            height += textHeight(meta, font: .systemFont(ofSize: 8), width: contentWidth - 12) + 2
         }
         return height
     }
@@ -178,6 +195,12 @@ enum OrderExportPDF {
         let products = productsLine(detail: detail)
         if !products.isEmpty {
             cursorY += drawWrapped(products, font: .systemFont(ofSize: 8),
+                                   x: x + 12, y: cursorY, width: contentWidth - 12,
+                                   color: UIColor(white: 0.30, alpha: 1)) + 2
+        }
+        let meta = metaLine(detail: detail)
+        if !meta.isEmpty {
+            cursorY += drawWrapped(meta, font: .systemFont(ofSize: 8),
                                    x: x + 12, y: cursorY, width: contentWidth - 12,
                                    color: UIColor(white: 0.30, alpha: 1)) + 2
         }

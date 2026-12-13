@@ -1,0 +1,89 @@
+# App Store Compliance Review — chạy guard của mjmirza/app-store-compliance trên mỗi PR,
+# đăng review vào PR và chặn (fail) khi có rủi ro reject mức CRITICAL.
+# Đặt file này tại .github/workflows/compliance-review.yml để kích hoạt.
+name: App Store Compliance Review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: compliance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compliance:
+    name: Compliance guard (App Store / Google Play)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v4
+
+      - name: Checkout app-store-compliance playbook
+        uses: actions/checkout@v4
+        with:
+          repository: mjmirza/app-store-compliance
+          path: .compliance
+
+      - name: Run compliance guard
+        id: guard
+        run: |
+          set +e
+          bash .compliance/agent-os/hooks/app-store-compliance-guard.sh . > guard-report.txt 2>&1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          grep -E "Summary\.|BLOCKED|CLEAR" guard-report.txt || true
+
+      - name: Build review comment
+        if: always()
+        run: |
+          {
+            echo "<!-- app-store-compliance-review -->"
+            echo "## App Store Compliance Review"
+            echo ""
+            if [ "${{ steps.guard.outputs.exit_code }}" = "2" ]; then
+              echo "**BLOCKED — có rủi ro bị reject mức CRITICAL.** Sửa các dòng \`[CRITICAL]\` bên dưới trước khi merge."
+            elif [ "${{ steps.guard.outputs.exit_code }}" = "0" ]; then
+              echo "**CLEAR — không có rủi ro CRITICAL trong lần quét code.** Vẫn đọc các dòng \`[HIGH]\`/\`[MEDIUM]\` và checklist trước khi nộp store."
+            else
+              echo "**Quét không hoàn tất (exit ${{ steps.guard.outputs.exit_code }}).** Xem log của job này."
+            fi
+            echo ""
+            echo '```'
+            grep -E "\[(CRITICAL|HIGH|MEDIUM)\]|Summary\.|Coverage\." guard-report.txt | head -n 60 || true
+            echo '```'
+            echo ""
+            echo "Chi tiết đầy đủ trong log job và artifact \`compliance-report\`. Nguồn luật: mjmirza/app-store-compliance (docs/ + data/rejection-patterns.json)."
+          } > comment.md
+
+      - name: Upload full report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compliance-report
+          path: guard-report.txt
+
+      - name: Post or update PR review comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          marker="<!-- app-store-compliance-review -->"
+          existing=$(gh api "repos/${{ github.repository }}/issues/$PR_NUMBER/comments" --jq ".[] | select(.body | contains(\"$marker\")) | .id" | head -n 1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$existing" -F body=@comment.md >/dev/null
+            echo "Updated compliance comment $existing"
+          else
+            gh pr comment "$PR_NUMBER" --body-file comment.md
+          fi
+
+      - name: Fail on critical rejection risk
+        if: steps.guard.outputs.exit_code == '2'
+        run: |
+          echo "Compliance guard found CRITICAL rejection risks. Fix them before merging."
+          exit 1

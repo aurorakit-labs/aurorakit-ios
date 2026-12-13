@@ -219,6 +219,7 @@ struct PrinterDiscoveryView: View {
                     Label("Nhập IP máy in thủ công", systemImage: "keyboard")
                         .frame(minHeight: AppTheme.minTouch)
                 }
+                #if DEBUG
                 Button {
                     selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
                                                      displayName: "Giả lập ESC/POS trên máy tính", paperWidthMm: 80,
@@ -228,8 +229,13 @@ struct PrinterDiscoveryView: View {
                     Label("Giả lập máy in trên máy tính (dev)", systemImage: "desktopcomputer")
                         .frame(minHeight: AppTheme.minTouch)
                 }
+                #endif
             } footer: {
-                Text("Giả lập: mở phần mềm giả lập ESC/POS trên Mac/PC cho nghe cổng 9100, nhập IP của máy tính. iPhone thật dùng IP LAN của máy tính; Simulator dùng 127.0.0.1. Cùng đường LAN này dùng cho máy in mạng thật.")
+                #if DEBUG
+                Text("Giả lập: mở phần mềm giả lập ESC/POS trên Mac/PC cho nghe cổng 9100, nhập IP của máy tính. iPhone thật dùng IP LAN của máy tính; Simulator dùng địa chỉ máy cục bộ. Cùng đường LAN này dùng cho máy in mạng thật.")
+                #else
+                Text("Máy in mạng thật thường dùng cổng 9100. Điện thoại và máy in cần cùng mạng LAN.")
+                #endif
             }
         }
         .navigationTitle("Tìm máy in")
@@ -295,7 +301,7 @@ struct PrinterConfigView: View {
                         .keyboardType(.numberPad)
                     Toggle("Đây là giả lập trên máy tính (dev)", isOn: $profile.isEmulator)
                     Text(profile.isEmulator
-                         ? "Mở phần mềm giả lập ESC/POS trên máy tính, cho nghe cổng 9100. iPhone thật nhập IP LAN của máy tính; Simulator dùng 127.0.0.1."
+                         ? "Mở phần mềm giả lập ESC/POS trên máy tính, cho nghe cổng 9100. iPhone thật nhập IP LAN của máy tính; Simulator dùng địa chỉ máy cục bộ."
                          : "Máy in mạng thật thường dùng cổng 9100. Điện thoại và máy in cần cùng mạng LAN.")
                         .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 }

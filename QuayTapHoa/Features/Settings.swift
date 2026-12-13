@@ -70,6 +70,11 @@ struct SettingsView: View {
                 }
             }
             Section("Thông tin") {
+                NavigationLink {
+                    PrivacyPolicyView()
+                } label: {
+                    Label("Chính sách bảo mật (Privacy Policy)", systemImage: "hand.raised.fill")
+                }
                 HStack {
                     Text("Vai trò thiết bị")
                     Spacer()
@@ -638,6 +643,48 @@ struct BankPickerView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Đóng") { dismiss() }
             }
+        }
+    }
+}
+
+/// Chính sách bảo mật (Privacy Policy) trong app — yêu cầu App Store Guideline 5.1.1:
+/// người dùng và reviewer phải đọc được chính sách ngay trong app, không cần tài khoản.
+struct PrivacyPolicyView: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.space12) {
+                Text("Chính sách bảo mật — Quầy Tạp Hóa")
+                    .font(.title3.bold())
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                Text("Cập nhật: 13/12/2026")
+                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+
+                policySection("Dữ liệu lưu ở đâu",
+                              "Quầy Tạp Hóa là ứng dụng bán hàng tại quầy hoạt động không cần Internet. Toàn bộ dữ liệu cửa hàng, sản phẩm, đơn hàng và thông tin khách hàng do bạn nhập được lưu ngay trên thiết bị của bạn. Ứng dụng không có máy chủ riêng và không gửi dữ liệu bán hàng của bạn ra ngoài.")
+                policySection("Đồng bộ giữa các quầy",
+                              "Khi bạn ghép quầy nhân viên với máy chủ qua mạng Wi-Fi nội bộ, dữ liệu đơn hàng và danh mục chỉ truyền trực tiếp giữa các thiết bị trong cùng mạng LAN của cửa hàng, không qua Internet và không qua bên thứ ba.")
+                policySection("Thanh toán VietQR",
+                              "Mã VietQR được tạo ngay trên thiết bị từ thông tin tài khoản nhận tiền do chủ quán cấu hình. Ứng dụng không xử lý, không lưu và không xác minh giao dịch ngân hàng; việc xác nhận đã nhận tiền do người bán thực hiện.")
+                policySection("Quyền truy cập thiết bị",
+                              "Camera chỉ dùng để quét mã vạch và mã QR ghép quầy. Bluetooth và mạng nội bộ chỉ dùng để kết nối máy in và ghép quầy. Ứng dụng không truy cập danh bạ, vị trí, ảnh hay micro.")
+                policySection("Thu thập và chia sẻ dữ liệu",
+                              "Ứng dụng không thu thập dữ liệu cá nhân, không dùng quảng cáo, không theo dõi (tracking) và không chia sẻ dữ liệu với bên thứ ba. Thông tin khách hàng (tên, số điện thoại, ghi chú) chỉ do người bán tự nhập cho từng đơn và nằm trên thiết bị.")
+                policySection("Sao lưu và xóa dữ liệu",
+                              "Bạn có thể xuất file sao lưu trong Cài đặt → Sao lưu và khôi phục bất cứ lúc nào. Xóa ứng dụng sẽ xóa toàn bộ dữ liệu trên thiết bị; hãy sao lưu trước khi xóa.")
+                policySection("Liên hệ",
+                              "Mọi thắc mắc về chính sách bảo mật, liên hệ nhà phát triển qua email hỗ trợ ghi trên trang ứng dụng tại App Store.")
+            }
+            .padding(AppTheme.space16)
+        }
+        .background(AppTheme.palette.appBackground)
+        .navigationTitle("Chính sách bảo mật")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func policySection(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.space4) {
+            Text(title).font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+            Text(body).font(.body).foregroundStyle(AppTheme.palette.textSecondary)
         }
     }
 }
