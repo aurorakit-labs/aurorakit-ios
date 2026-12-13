@@ -219,7 +219,7 @@ struct PrinterDiscoveryView: View {
                         .frame(minHeight: AppTheme.minTouch)
                 }
             } footer: {
-                Text("Máy in mạng thật thường dùng cổng 9100. Giả lập ESC/POS trên máy tính: mở phần mềm giả lập cho nghe cổng 9100 rồi nhập IP của máy tính (trên Simulator có thể nhập 127.0.0.1). Điện thoại và máy in/giả lập cần cùng mạng LAN.")
+                Text("Máy in mạng thật thường dùng cổng 9100. Giả lập ESC/POS trên máy tính: mở phần mềm giả lập cho nghe cổng 9100 rồi nhập IP của máy tính. Điện thoại và máy in/giả lập cần cùng mạng LAN.")
             }
         }
         .navigationTitle("Tìm máy in")
