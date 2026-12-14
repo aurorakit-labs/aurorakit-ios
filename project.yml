@@ -84,6 +84,22 @@ targets:
       - target: QuayTapHoa
       - package: GRDB
         product: GRDB
+  QuayTapHoaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: QuayTapHoaUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.uitests
+        DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        TEST_TARGET_NAME: QuayTapHoa
+    dependencies:
+      - target: QuayTapHoa
 schemes:
   QuayTapHoa:
     build:
@@ -91,9 +107,11 @@ schemes:
         QuayTapHoa: all
         QuayTapHoaWidget: all
         QuayTapHoaTests: [test]
+        QuayTapHoaUITests: [test]
     test:
       targets:
         - QuayTapHoaTests
+        - QuayTapHoaUITests
     run:
       config: Debug
       storeKitConfiguration: QuayTapHoa/Resources/QuayTapHoa.storekit
