@@ -146,6 +146,92 @@ final class PaymentTests: XCTestCase {
         XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 58).cgImage?.width, 384)
     }
 
+    /// Ảnh mẫu có vạch cột dọc ở mép nội dung + vạch ngang giữa ảnh để bắt lỗi xé dòng/lệch cột.
+    private func rasterPatternImage(width: Int, height: Int) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 2, height: height))
+            ctx.fill(CGRect(x: 20, y: 0, width: 2, height: height))
+            ctx.fill(CGRect(x: width - 2, y: 0, width: 2, height: height))
+            ctx.fill(CGRect(x: 0, y: height / 2, width: width, height: 3))
+        }
+    }
+
+    /// Giải mã GS v 0 độc lập theo spec: trả các khối (byte/dòng, số dòng, payload).
+    private func decodeRasterBlocks(_ data: Data) -> [(bytesPerRow: Int, rows: Int, payload: [UInt8])] {
+        let bytes = [UInt8](data)
+        var blocks: [(Int, Int, [UInt8])] = []
+        var i = 0
+        while i + 8 <= bytes.count {
+            if bytes[i] == 0x1D, bytes[i + 1] == 0x76, bytes[i + 2] == 0x30 {
+                let bpr = Int(bytes[i + 4]) | (Int(bytes[i + 5]) << 8)
+                let rows = Int(bytes[i + 6]) | (Int(bytes[i + 7]) << 8)
+                let payload = Array(bytes[(i + 8)..<min(bytes.count, i + 8 + bpr * rows)])
+                blocks.append((bpr, rows, payload))
+                i += 8 + bpr * rows
+            } else {
+                i += 1
+            }
+        }
+        return blocks
+    }
+
+    /// Encoder GS v 0: header khớp payload, chia khối <= 255 dòng, có GS P/GS L/GS W,
+    /// và giải mã ngược ra đúng từng điểm ảnh nguồn (không xé dòng/lệch cột/cắt mép).
+    func testRasterEncoderHeaderBandingAndRoundTrip() {
+        for (width, expectedBytesPerRow) in [(384, 48), (576, 72)] {
+            let height = 600
+            let image = rasterPatternImage(width: width, height: height)
+            let data = ESCPOSDriver.rasterData(image: image)
+            let bytes = [UInt8](data)
+            // GS P 203 203, GS L 0 0, GS W <width dot> phải xuất hiện trước khối raster đầu tiên.
+            func contains(_ seq: [UInt8]) -> Bool {
+                guard bytes.count >= seq.count else { return false }
+                return (0...(bytes.count - seq.count)).contains { Array(bytes[$0..<($0 + seq.count)]) == seq }
+            }
+            XCTAssertTrue(contains([0x1D, 0x50, 203, 203]), "Thiếu GS P ở khổ \(width)")
+            XCTAssertTrue(contains([0x1D, 0x4C, 0x00, 0x00]), "Thiếu GS L ở khổ \(width)")
+            XCTAssertTrue(contains([0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)]), "Thiếu GS W ở khổ \(width)")
+
+            let blocks = decodeRasterBlocks(data)
+            XCTAssertEqual(blocks.count, 3, "600 dòng phải chia 3 khối ở khổ \(width)")
+            XCTAssertEqual(blocks.reduce(0) { $0 + $1.rows }, height)
+            for block in blocks {
+                XCTAssertEqual(block.bytesPerRow, expectedBytesPerRow)
+                XCTAssertLessThanOrEqual(block.rows, ESCPOSDriver.rasterBandRows)
+                XCTAssertEqual(block.payload.count, block.bytesPerRow * block.rows,
+                               "Payload khối phải đúng x*y byte")
+            }
+            // Giải mã ngược: điểm đen phải khớp đúng mẫu (cột x=0,20,width-2 và vạch ngang giữa).
+            func isBlack(x: Int, y: Int) -> Bool {
+                var row = y
+                for block in blocks {
+                    if row < block.rows {
+                        let byte = block.payload[row * block.bytesPerRow + x / 8]
+                        return byte & UInt8(0x80 >> (x % 8)) != 0
+                    }
+                    row -= block.rows
+                }
+                return false
+            }
+            for y in [0, 100, height / 2 + 1, height - 1] {
+                XCTAssertTrue(isBlack(x: 0, y: y), "Cột mép trái mất ở y=\(y), khổ \(width)")
+                XCTAssertTrue(isBlack(x: 20, y: y), "Cột x=20 lệch ở y=\(y), khổ \(width)")
+                XCTAssertTrue(isBlack(x: width - 1, y: y), "Cột mép phải mất ở y=\(y), khổ \(width)")
+            }
+            for y in [0, 100, height - 1] {
+                XCTAssertFalse(isBlack(x: 100, y: y), "Điểm trắng thành đen ở y=\(y), khổ \(width)")
+            }
+            XCTAssertTrue(isBlack(x: 100, y: height / 2), "Vạch ngang giữa ảnh mất ở khổ \(width)")
+            XCTAssertTrue(isBlack(x: 100, y: height / 2 + 2), "Vạch ngang giữa ảnh mất ở khổ \(width)")
+            XCTAssertFalse(isBlack(x: 100, y: height / 2 + 10), "Vạch ngang bị xé xuống ở khổ \(width)")
+        }
+    }
+
     /// Lọc thiết bị Bluetooth: máy in hiện mặc định, MacBook/tai nghe/thiết bị không tên bị ẩn.
     func testBLEPrinterFilter() {
         XCTAssertTrue(BLEPrinterTransport.isLikelyPrinter(name: "XP-80C", advertisementData: [:]))
