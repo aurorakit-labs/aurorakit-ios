@@ -64,18 +64,37 @@ public enum VietQRBanks {
         let foldedQuery = fold(query)
         guard !foldedQuery.isEmpty else { return common }
         let compactQuery = foldedQuery.replacingOccurrences(of: " ", with: "")
-        return common.filter { bank in
+        // Xếp hạng: khớp đúng tên viết tắt/BIN lên đầu, rồi tiền tố tên viết tắt,
+        // rồi chứa trong tên viết tắt/BIN, cuối cùng mới tới tên đầy đủ
+        // (tránh "MB" ra Vietcombank vì chứa "mb" trong "Vietcombank").
+        let scored: [(tier: Int, index: Int, bank: BankInfo)] = common.enumerated().compactMap { index, bank in
             let short = fold(bank.shortName)
             let full = fold(bank.fullName)
-            return short.contains(foldedQuery) || full.contains(foldedQuery)
-                || short.replacingOccurrences(of: " ", with: "").contains(compactQuery)
-                || bank.bin.contains(compactQuery)
+            let shortCompact = short.replacingOccurrences(of: " ", with: "")
+            let fullCompact = full.replacingOccurrences(of: " ", with: "")
+            let tier: Int
+            if short == foldedQuery || shortCompact == compactQuery || bank.bin == compactQuery {
+                tier = 0
+            } else if short.hasPrefix(foldedQuery) || shortCompact.hasPrefix(compactQuery) {
+                tier = 1
+            } else if short.contains(foldedQuery) || shortCompact.contains(compactQuery) || bank.bin.contains(compactQuery) {
+                tier = 2
+            } else if full.contains(foldedQuery) || fullCompact.contains(compactQuery) {
+                tier = 3
+            } else {
+                return nil
+            }
+            return (tier, index, bank)
         }
+        return scored.sorted { ($0.tier, $0.index) < ($1.tier, $1.index) }.map(\.bank)
     }
 
     static func fold(_ text: String) -> String {
+        // folding diacriticInsensitive không tách được "đ" (chữ cái riêng, không phải d + dấu)
+        // nên thay thủ công đ→d để "quan doi" khớp "Quân đội".
         text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
             .lowercased()
+            .replacingOccurrences(of: "đ", with: "d")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
