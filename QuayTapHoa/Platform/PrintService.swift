@@ -847,9 +847,11 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     private var targetIdentifier: UUID?
 
     /// Nhận diện máy in BLE: quảng bá service máy in đã biết, hoặc tên chứa từ khóa máy in.
-    static func isLikelyPrinter(name: String?, advertisementData: [String: Any]) -> Bool {
+    /// Hàm thuần, nonisolated để test và mọi ngữ cảnh gọi được.
+    nonisolated static func isLikelyPrinter(name: String?, advertisementData: [String: Any]) -> Bool {
+        let knownServiceUUIDs: Set<String> = ["FFE0", "18F0", "FF00", "49535343-FE7D-4AE5-8FA9-9FAFD205E455"]
         if let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID],
-           services.contains(where: { knownServices.contains($0) }) {
+           services.contains(where: { knownServiceUUIDs.contains($0.uuidString) }) {
             return true
         }
         guard let name, !name.isEmpty else { return false }
