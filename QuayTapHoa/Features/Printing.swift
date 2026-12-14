@@ -344,6 +344,25 @@ struct PrinterConfigView: View {
             } footer: {
                 Text("Nếu máy in hết giấy hoặc mất kết nối giữa chừng, app báo chưa rõ kết quả thay vì tự in lại. Hãy kiểm tra giấy rồi bấm In thử/In lại.")
             }
+            #if DEBUG
+            Section {
+                let image = ESCPOSDriver.testImage(shopName: store.currentShop?.name ?? "Quầy Tạp Hóa", profile: profile)
+                if let cg = image.cgImage {
+                    let bytesPerRow = (cg.width + 7) / 8
+                    let blocks = (cg.height + ESCPOSDriver.rasterBandRows - 1) / ESCPOSDriver.rasterBandRows
+                    Text("Ảnh phiếu in thử trước mã hóa: \(cg.width) dot · \(bytesPerRow) byte/dòng · cao \(cg.height) dot · \(blocks) khối GS v 0 (tối đa \(ESCPOSDriver.rasterBandRows) dòng/khối). Ảnh nguồn đúng mà bản in xé dòng/lệch cột thì lỗi nằm ở decoder/khổ giấy của máy in, không phải layout.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+                if let url = debugReceiptImageURL(image: image) {
+                    ShareLink(item: url) {
+                        Label("Chia sẻ ảnh phiếu in thử (Debug)", systemImage: "square.and.arrow.up")
+                    }
+                    .frame(minHeight: AppTheme.minTouch)
+                }
+            } header: {
+                Text("Debug: ảnh phiếu trước mã hóa")
+            }
+            #endif
             Section {
                 PrimaryButton(title: isNew ? "Lưu máy in" : "Lưu cấu hình", systemImage: "checkmark.circle.fill") {
                     do {
@@ -361,6 +380,21 @@ struct PrinterConfigView: View {
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Cấu hình máy in")
     }
+
+    #if DEBUG
+    /// Ghi PNG ảnh phiếu in thử ra thư mục tạm để chia sẻ đối chiếu với bản in (chỉ Debug).
+    private func debugReceiptImageURL(image: UIImage) -> URL? {
+        guard let png = image.pngData() else { return nil }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("phieu-in-thu-\(profile.paperWidthMm)mm.png")
+        do {
+            try png.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+    #endif
 
     private func testPrint() {
         isTesting = true
