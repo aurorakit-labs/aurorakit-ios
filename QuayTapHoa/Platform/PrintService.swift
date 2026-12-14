@@ -781,16 +781,16 @@ final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
                             name: name, host: hostText,
                             port: Self.printPort(serviceType: type, resolvedPort: Int(port.rawValue)),
                             serviceType: type)
-                        announced["\(name)|\(Self.normalizedType(type))"] = printer
-                        log.info("Resolve qua kết nối \(name, privacy: .public) → \(printer.host, privacy: .public):\(printer.port)")
-                        onFound?(printer)
+                        self.announced["\(name)|\(Self.normalizedType(type))"] = printer
+                        self.log.info("Resolve qua kết nối \(name, privacy: .public) → \(printer.host, privacy: .public):\(printer.port)")
+                        self.onFound?(printer)
                     } else {
-                        log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
+                        self.log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
                     }
                 case .failed, .cancelled:
                     resolveState.finished = true
                     connection.cancel()
-                    log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
+                    self.log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
                 default:
                     break
                 }
@@ -802,7 +802,7 @@ final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
             guard let self, !resolveState.finished else { return }
             resolveState.finished = true
             connection.cancel()
-            log.error("Resolve \(name, privacy: .public) (\(type, privacy: .public)) quá thời gian chờ 5 giây")
+            self.log.error("Resolve \(name, privacy: .public) (\(type, privacy: .public)) quá thời gian chờ 5 giây")
         }
     }
 
