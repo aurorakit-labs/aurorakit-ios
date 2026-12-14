@@ -16,15 +16,21 @@ struct WidgetSnapshotData: Codable {
     var dailyOrderCounts: [Int64] = []
     var topProductName: String? = nil
     var topProductQuantity: Int64 = 0
+    /// Doanh thu hôm qua tới cùng thời điểm hiện tại (snapshot mới; cũ thiếu trường này = 0).
+    var yesterdaySameTimeRevenueVnd: Int64 = 0
+    /// true khi snapshot có trường so sánh cùng thời điểm (kể cả khi giá trị bằng 0 lúc sáng sớm).
+    var hasSameTimeBase: Bool = false
 
     private enum CodingKeys: String, CodingKey {
         case shopId, shopName, businessDate, revenueVnd, orderCount, updatedAtUtc
         case dailyRevenues, dailyOrderCounts, topProductName, topProductQuantity
+        case yesterdaySameTimeRevenueVnd
     }
 
     init(shopId: String, shopName: String, businessDate: String, revenueVnd: Int64,
          orderCount: Int64, updatedAtUtc: Int64, dailyRevenues: [Int64] = [],
-         dailyOrderCounts: [Int64] = [], topProductName: String? = nil, topProductQuantity: Int64 = 0) {
+         dailyOrderCounts: [Int64] = [], topProductName: String? = nil, topProductQuantity: Int64 = 0,
+         yesterdaySameTimeRevenueVnd: Int64 = 0) {
         self.shopId = shopId
         self.shopName = shopName
         self.businessDate = businessDate
@@ -35,6 +41,7 @@ struct WidgetSnapshotData: Codable {
         self.dailyOrderCounts = dailyOrderCounts
         self.topProductName = topProductName
         self.topProductQuantity = topProductQuantity
+        self.yesterdaySameTimeRevenueVnd = yesterdaySameTimeRevenueVnd
     }
 
     init(from decoder: Decoder) throws {
@@ -49,6 +56,9 @@ struct WidgetSnapshotData: Codable {
         dailyOrderCounts = try container.decodeIfPresent([Int64].self, forKey: .dailyOrderCounts) ?? []
         topProductName = try container.decodeIfPresent(String.self, forKey: .topProductName)
         topProductQuantity = try container.decodeIfPresent(Int64.self, forKey: .topProductQuantity) ?? 0
+        let sameTime = try container.decodeIfPresent(Int64.self, forKey: .yesterdaySameTimeRevenueVnd)
+        yesterdaySameTimeRevenueVnd = sameTime ?? 0
+        hasSameTimeBase = sameTime != nil
     }
 
     /// Chuỗi 7 ngày để vẽ biểu đồ; snapshot cũ chưa có chuỗi thì dùng hôm nay làm điểm cuối.
@@ -66,11 +76,21 @@ struct WidgetSnapshotData: Codable {
         return values
     }
 
-    /// Doanh thu hôm nay so với hôm qua (phần trăm), nil khi hôm qua bằng 0.
-    var changePercent: Int? {
+    /// Mốc so sánh: doanh thu hôm qua tới cùng thời điểm hiện tại (snapshot mới),
+    /// snapshot cũ chưa có trường này thì dùng trọn ngày hôm qua trong chuỗi 7 ngày.
+    var comparisonBaseVnd: Int64 {
+        if hasSameTimeBase { return yesterdaySameTimeRevenueVnd }
         let series = chartRevenues
-        guard series.count == 7, series[5] > 0 else { return nil }
-        return Int((Double(series[6] - series[5]) / Double(series[5])) * 100)
+        return series.count == 7 ? series[5] : 0
+    }
+
+    var comparisonIsSameTime: Bool { hasSameTimeBase }
+
+    /// Doanh thu hôm nay so với mốc so sánh (phần trăm), nil khi mốc bằng 0.
+    var changePercent: Int? {
+        let base = comparisonBaseVnd
+        guard base > 0 else { return nil }
+        return Int((Double(revenueVnd - base) / Double(base)) * 100)
     }
 }
 
@@ -273,7 +293,7 @@ struct RevenueWidgetView: View {
                 HStack(spacing: 6) {
                     Text("\(snapshot.orderCount) đơn hôm nay").font(.caption2).foregroundStyle(WidgetPalette.softWhite)
                     if let change = snapshot.changePercent {
-                        Label("\(abs(change))% so với hôm qua", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
+                        Label("\(abs(change))% \(snapshot.comparisonIsSameTime ? "so với cùng giờ hôm qua" : "so với hôm qua")", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
                             .font(.caption2.bold())
                             .foregroundStyle(change >= 0 ? WidgetPalette.mint : WidgetPalette.amber)
                     }
@@ -303,7 +323,7 @@ struct RevenueWidgetView: View {
     /// dùng trọn chiều ngang/chiều cao iOS cấp, không bị cắt thành "7,…".
     /// Tên shop dài bị cắt trước; doanh thu và số đơn luôn giữ đủ nhờ định dạng gọn + co chữ.
     private func lockRectangular(_ snapshot: WidgetSnapshotData) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Image(systemName: "storefront.fill").font(.caption2)
                 Text(snapshot.shopName)
@@ -319,16 +339,17 @@ struct RevenueWidgetView: View {
                 }
             }
             Text(formatVNDCompact(snapshot.revenueVnd))
-                .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
                 .lineLimit(1)
-                .minimumScaleFactor(0.45)
+                .minimumScaleFactor(0.4)
                 .layoutPriority(1)
                 .widgetAccentable()
             HStack(spacing: 5) {
                 Text("\(snapshot.orderCount) đơn hôm nay")
-                    .font(.footnote.weight(.medium))
+                    .font(.headline.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.65)
+                    .layoutPriority(1)
                 Spacer(minLength: 4)
                 Text(updatedText(snapshot.updatedAtUtc))
                     .font(.caption2)
@@ -361,10 +382,13 @@ struct RevenueWidgetView: View {
 
     private func updatedText(_ ms: Int64) -> String {
         guard ms > 0 else { return "—" }
+        let updated = Date(timeIntervalSince1970: Double(ms) / 1000)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "vi_VN")
         formatter.dateFormat = "HH:mm"
-        return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+        let time = formatter.string(from: updated)
+        // Dữ liệu cũ hơn 2 giờ: ghi rõ để chủ shop không đọc nhầm số cũ là số hiện tại.
+        return Date().timeIntervalSince(updated) > 2 * 3600 ? "\(time) · cũ" : time
     }
 }
 
@@ -422,4 +446,28 @@ struct QuayTapHoaWidgetBundle: WidgetBundle {
         revenueVnd: 1_250_000_000, orderCount: 312, updatedAtUtc: 1_765_570_000_000,
         dailyRevenues: [900_000_000, 1_100_000_000, 850_000_000, 1_000_000_000, 1_050_000_000, 1_180_000_000, 1_250_000_000],
         dailyOrderCounts: [240, 280, 210, 260, 275, 300, 312]))
+}
+
+#Preview("Lock Screen — dữ liệu cũ", as: .accessoryRectangular) {
+    RevenueWidget()
+} timeline: {
+    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
+        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
+        revenueVnd: 6_000_000, orderCount: 2,
+        updatedAtUtc: Int64(Date().addingTimeInterval(-3 * 3600).timeIntervalSince1970 * 1000),
+        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 5_500_000, 6_000_000],
+        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 2],
+        yesterdaySameTimeRevenueVnd: 5_000_000))
+}
+
+#Preview("Màn hình chính cỡ vừa — biểu đồ 7 ngày", as: .systemMedium) {
+    RevenueWidget()
+} timeline: {
+    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
+        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
+        revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
+        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+        topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
+        yesterdaySameTimeRevenueVnd: 5_900_000))
 }
