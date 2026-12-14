@@ -60,7 +60,7 @@ struct PrintersView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             } footer: {
-                Text("Một lần tìm cho cả máy in Bluetooth và máy in mạng LAN. Giả lập ESC/POS trên máy tính thường không tự xuất hiện trong danh sách — nhập IP của máy tính ở mục nhập tay trong màn tìm kiếm.")
+                Text("Một lần tìm cho cả máy in Bluetooth và máy in mạng LAN. Máy in mạng quảng bá Bonjour (kể cả giả lập có đăng ký Bonjour) sẽ tự hiện trong danh sách; máy không quảng bá thì nhập IP tay trong màn tìm kiếm.")
             }
         }
         .navigationTitle("Máy in của tôi")
@@ -71,18 +71,6 @@ struct PrintersView: View {
         .sheet(item: $newLANProfile) { profile in
             NavigationStack { PrinterConfigView(profile: profile, isNew: true) }
         }
-    }
-
-    static var defaultEmulatorHost: String {
-        #if DEBUG
-        #if targetEnvironment(simulator)
-        return "127.0.0.1"
-        #else
-        return ""
-        #endif
-        #else
-        return ""
-        #endif
     }
 
     private func reload() {
@@ -99,6 +87,8 @@ struct PrinterDiscoveryView: View {
     @State private var foundBLE: [(identifier: String, name: String, likelyPrinter: Bool)] = []
     @State private var foundLAN: [DiscoveredLANPrinter] = []
     @State private var bluetoothState: CBManagerState = .unknown
+    @State private var lanState: LANPrinterDiscoveryState = .searching
+    @State private var lanHintVisible = false
     @State private var selectedProfile: PrinterProfile?
     @State private var showOtherDevices = false
 
@@ -184,8 +174,17 @@ struct PrinterDiscoveryView: View {
                 Text("App chỉ hiện mặc định thiết bị quảng bá dịch vụ máy in hoặc có tên giống máy in, để MacBook, tai nghe, điện thoại không lẫn vào danh sách. Chỉ chọn thiết bị khác khi bạn chắc chắn đó là máy in.")
             }
             Section("Máy in mạng LAN") {
+                if case .failed(let message) = lanState {
+                    ErrorBanner(message: message, retryTitle: "Mở Cài đặt") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                }
                 if foundLAN.isEmpty {
-                    Text("Chưa thấy máy in mạng nào tự quảng bá. Máy in LAN và giả lập trên máy tính có thể nhập IP tay ở dưới.")
+                    Text(lanHintVisible
+                         ? "Chưa thấy máy in mạng nào sau một lúc quét. Kiểm tra: điện thoại và máy in cùng Wi-Fi, máy in/giả lập đã bật và quảng bá Bonjour, và quyền Mạng cục bộ của app trong Cài đặt > Quyền riêng tư & Bảo mật > Mạng cục bộ. Máy không quảng bá Bonjour thì nhập IP tay ở dưới."
+                         : "Đang quét mạng cục bộ tìm máy in Bonjour…")
                         .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
                 }
                 ForEach(foundLAN) { printer in
@@ -219,23 +218,8 @@ struct PrinterDiscoveryView: View {
                     Label("Nhập IP máy in thủ công", systemImage: "keyboard")
                         .frame(minHeight: AppTheme.minTouch)
                 }
-                #if DEBUG
-                Button {
-                    selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                                     displayName: "Giả lập ESC/POS trên máy tính", paperWidthMm: 80,
-                                                     transport: "lan", host: PrintersView.defaultEmulatorHost,
-                                                     port: 9100, isEmulator: true)
-                } label: {
-                    Label("Giả lập máy in trên máy tính (dev)", systemImage: "desktopcomputer")
-                        .frame(minHeight: AppTheme.minTouch)
-                }
-                #endif
             } footer: {
-                #if DEBUG
-                Text("Giả lập: mở phần mềm giả lập ESC/POS trên Mac/PC cho nghe cổng 9100, nhập IP của máy tính. iPhone thật dùng IP LAN của máy tính; Simulator dùng địa chỉ máy cục bộ. Cùng đường LAN này dùng cho máy in mạng thật.")
-                #else
-                Text("Máy in mạng thật thường dùng cổng 9100. Điện thoại và máy in cần cùng mạng LAN.")
-                #endif
+                Text("Máy in mạng thật thường dùng cổng 9100. Giả lập ESC/POS trên máy tính: mở phần mềm giả lập cho nghe cổng 9100 rồi nhập IP của máy tính. Điện thoại và máy in/giả lập cần cùng mạng LAN.")
             }
         }
         .navigationTitle("Tìm máy in")
@@ -246,6 +230,8 @@ struct PrinterDiscoveryView: View {
         }
         .onAppear {
             bluetoothState = store.printService.bluetoothState
+            lanState = .searching
+            lanHintVisible = false
             store.printService.startUnifiedDiscovery(
                 onBLEFound: { identifier, name, likelyPrinter in
                     if !foundBLE.contains(where: { $0.identifier == identifier }) {
@@ -254,11 +240,23 @@ struct PrinterDiscoveryView: View {
                     bluetoothState = store.printService.bluetoothState
                 },
                 onLANFound: { printer in
-                    if !foundLAN.contains(printer) {
+                    if let index = foundLAN.firstIndex(where: { $0.id == printer.id }) {
+                        foundLAN[index] = printer
+                    } else {
                         foundLAN.append(printer)
                     }
+                },
+                onLANRemoved: { printer in
+                    foundLAN.removeAll { $0.id == printer.id }
+                },
+                onLANState: { state in
+                    lanState = state
                 }
             )
+            Task {
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                if foundLAN.isEmpty { lanHintVisible = true }
+            }
         }
         .onDisappear { store.printService.stopUnifiedDiscovery() }
         .navigationDestination(item: $selectedProfile) { profile in

@@ -57,40 +57,104 @@ public enum VietQRBanks {
     public static func bank(bin: String) -> BankInfo? {
         common.first { $0.bin == bin }
     }
+
+    /// Tìm ngân hàng theo tên viết tắt, tên đầy đủ hoặc BIN; không phân biệt dấu tiếng Việt
+    /// ("quan doi" tìm thấy MB Bank, "ky thuong" tìm thấy Techcombank).
+    public static func search(_ query: String) -> [BankInfo] {
+        let foldedQuery = fold(query)
+        guard !foldedQuery.isEmpty else { return common }
+        let compactQuery = foldedQuery.replacingOccurrences(of: " ", with: "")
+        // Xếp hạng: khớp đúng tên viết tắt/BIN lên đầu, rồi tiền tố tên viết tắt,
+        // rồi chứa trong tên viết tắt/BIN, cuối cùng mới tới tên đầy đủ
+        // (tránh "MB" ra Vietcombank vì chứa "mb" trong "Vietcombank").
+        let scored: [(tier: Int, index: Int, bank: BankInfo)] = common.enumerated().compactMap { index, bank in
+            let short = fold(bank.shortName)
+            let full = fold(bank.fullName)
+            let shortCompact = short.replacingOccurrences(of: " ", with: "")
+            let fullCompact = full.replacingOccurrences(of: " ", with: "")
+            let tier: Int
+            if short == foldedQuery || shortCompact == compactQuery || bank.bin == compactQuery {
+                tier = 0
+            } else if short.hasPrefix(foldedQuery) || shortCompact.hasPrefix(compactQuery) {
+                tier = 1
+            } else if short.contains(foldedQuery) || shortCompact.contains(compactQuery) || bank.bin.contains(compactQuery) {
+                tier = 2
+            } else if full.contains(foldedQuery) || fullCompact.contains(compactQuery) {
+                tier = 3
+            } else {
+                return nil
+            }
+            return (tier, index, bank)
+        }
+        return scored.sorted { ($0.tier, $0.index) < ($1.tier, $1.index) }.map(\.bank)
+    }
+
+    static func fold(_ text: String) -> String {
+        // folding diacriticInsensitive không tách được "đ" (chữ cái riêng, không phải d + dấu)
+        // nên thay thủ công đ→d để "quan doi" khớp "Quân đội".
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+            .lowercased()
+            .replacingOccurrences(of: "đ", with: "d")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 /// Tài khoản nhận VietQR của một cửa hàng. Đây là thông tin nhận tiền công khai để khách quét,
 /// không phải mật khẩu/khóa ngân hàng. Chỉ chủ quầy sửa; nhân viên nhận bản đồng bộ qua LAN.
+/// Một shop giữ được nhiều tài khoản; đúng một tài khoản `isActive` được dùng tạo QR và đồng bộ LAN.
 public struct PaymentAccountConfig: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
     public var shopId: String
     public var bankBin: String
     public var bankName: String
     public var accountNumber: String
     public var accountName: String
     public var enabled: Bool
+    public var isActive: Bool
     public var updatedAtUtc: Int64
 
-    public var id: String { shopId }
-
-    public init(shopId: String, bankBin: String, bankName: String, accountNumber: String,
-                accountName: String, enabled: Bool = true, updatedAtUtc: Int64 = TimeUtil.nowMs()) {
+    public init(id: String = UUID().uuidString, shopId: String, bankBin: String, bankName: String,
+                accountNumber: String, accountName: String, enabled: Bool = true,
+                isActive: Bool = false, updatedAtUtc: Int64 = TimeUtil.nowMs()) {
+        self.id = id
         self.shopId = shopId
         self.bankBin = bankBin
         self.bankName = bankName
         self.accountNumber = accountNumber
         self.accountName = accountName
         self.enabled = enabled
+        self.isActive = isActive
         self.updatedAtUtc = updatedAtUtc
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, shopId, bankBin, bankName, accountNumber, accountName, enabled, isActive, updatedAtUtc
+    }
+
+    /// Backup/LAN từ bản cũ chưa có id/isActive: tài khoản duy nhất của shop được coi là đang dùng.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        shopId = try container.decode(String.self, forKey: .shopId)
+        id = try container.decodeIfPresent(String.self, forKey: .id) ?? "pa-\(shopId)"
+        bankBin = try container.decode(String.self, forKey: .bankBin)
+        bankName = try container.decode(String.self, forKey: .bankName)
+        accountNumber = try container.decode(String.self, forKey: .accountNumber)
+        accountName = try container.decode(String.self, forKey: .accountName)
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
+        updatedAtUtc = try container.decodeIfPresent(Int64.self, forKey: .updatedAtUtc) ?? 0
     }
 
     public var normalized: PaymentAccountConfig {
         PaymentAccountConfig(
+            id: id,
             shopId: shopId,
             bankBin: bankBin.filter(\.isNumber),
             bankName: bankName.trimmingCharacters(in: .whitespacesAndNewlines),
             accountNumber: accountNumber.filter { $0.isLetter || $0.isNumber },
             accountName: VietQR.normalizedAccountName(accountName),
             enabled: enabled,
+            isActive: isActive,
             updatedAtUtc: updatedAtUtc
         )
     }

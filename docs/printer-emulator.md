@@ -8,13 +8,13 @@ App in qua **Bluetooth LE** và **mạng LAN (TCP cổng 9100)**. Máy in mạng
    - Bản macOS chưa notarize; nếu bị chặn lần đầu, chạy một lần: `xattr -dr com.apple.quarantine /đường/dẫn/CrossEscPos.app`
    - Mở app, chọn khổ giấy 80mm (hoặc 58mm), bấm Start/Listen ở cổng **9100**.
 2. Lấy IP LAN của Mac: mở Terminal, chạy `ipconfig getifaddr en0` (ví dụ `192.168.1.20`). iPhone và Mac phải cùng mạng Wi-Fi.
-3. Trong app Quầy Tạp Hóa: **Cài đặt → Máy in của tôi → Thêm giả lập máy in (dev)**, nhập IP của Mac, cổng `9100`, khổ giấy khớp với giả lập, rồi **In thử**.
+3. Trong app Quầy Tạp Hóa: **Cài đặt → Máy in của tôi → Tìm máy in**. Nếu giả lập/máy tính đã đăng ký Bonjour `_pdl-datastream._tcp` (ví dụ `dns-sd -R "XP-Q200 Test" _pdl-datastream._tcp local 9100`), máy sẽ tự hiện trong mục **Máy in mạng LAN** — chạm để chọn, không cần nhập IP. Nếu không hiện, chạm **Nhập IP máy in thủ công**, nhập IP của Mac, cổng `9100`, khổ giấy khớp với giả lập, rồi **In thử**.
 4. Phiếu in thử sẽ hiện trên màn hình giả lập. Kiểm tra: mã đơn, số tiền không bị cắt, tiếng Việt, mã QR.
 5. Bán thử một đơn, bấm **In bill**; ở màn thanh toán VietQR bấm **In mã QR cho khách** để kiểm tra phiếu QR.
 
 ## iOS Simulator
 
-Simulator dùng chung mạng với Mac nên nhập host `127.0.0.1`, cổng `9100`. Nút “Thêm giả lập máy in (dev)” trong bản DEBUG chạy trên Simulator đã điền sẵn địa chỉ này.
+Simulator dùng chung mạng với Mac nên nhập host `127.0.0.1`, cổng `9100` ở mục **Nhập IP máy in thủ công**. App không điền sẵn địa chỉ này nữa để tránh hồ sơ localhost bị mang sang iPhone thật.
 
 ## Không cài được CrossEscPos?
 
@@ -35,6 +35,7 @@ Script nghe TCP 9100, lưu từng job in thành file `.bin` + `.txt` (phần ch�
 
 ## Gỡ rối
 
+- **Không thấy máy trong mục Máy in mạng LAN:** kiểm tra giả lập/máy in có đăng ký Bonjour `_pdl-datastream._tcp` không (trên Mac: `dns-sd -B _pdl-datastream._tcp`), iPhone và Mac cùng Wi-Fi, và quyền **Mạng cục bộ** của app (Cài đặt > Quyền riêng tư & Bảo mật > Mạng cục bộ > Quầy Tạp Hóa). App ghi log quét/resolve/kết nối dưới subsystem `com.tuanld.quaytaphoa.app` (category `PrinterDiscovery`/`PrinterLAN`) — xem trong Console.app khi iPhone nối cáp.
 - **Không gửi được dữ liệu in (LAN):** kiểm tra giả lập đang Listen 9100, tường lửa macOS cho phép app nhận kết nối, iPhone và Mac cùng Wi-Fi, IP nhập đúng. Thử `nc -vz <IP-Mac> 9100` từ máy khác trong mạng.
 - **Phiếu hiện nhưng thiếu QR:** máy in/giả lập ở chế độ “Chữ gốc máy in” cần hỗ trợ lệnh QR ESC/POS `GS ( k`. Chuyển hồ sơ sang **Bitmap (khuyên dùng)** để QR nằm trong ảnh raster.
 - **Chữ bị cắt:** kiểm tra khổ giấy trong app khớp khổ giấy của giả lập/máy in (58mm = 384 chấm, 80mm = 576 chấm).

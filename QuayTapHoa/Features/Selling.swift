@@ -179,12 +179,14 @@ struct ScanView: View {
                 .onChange(of: searchText) { _, newValue in
                     store.reloadProducts(search: newValue)
                 }
-            if let feedback {
-                Text(feedback)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(AppTheme.palette.success)
-                    .accessibilityLabel(feedback)
-            }
+            // Vùng phản hồi giữ chiều cao cố định để danh sách giỏ không nhảy vị trí
+            // ngay sau khi quét — chạm vào nút +/- lúc hàng đang dịch chuyển dễ bị trượt.
+            Text(feedback ?? " ")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(AppTheme.palette.success)
+                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+                .opacity(feedback == nil ? 0 : 1)
+                .accessibilityHidden(feedback == nil)
         }
         .padding(.horizontal, AppTheme.space12)
     }
@@ -201,8 +203,8 @@ struct ScanView: View {
                             .foregroundStyle(AppTheme.palette.textSecondary)
                     } else {
                         ForEach(store.cartLines) { line in
-                            CartLineRow(line: line) { newQuantity in
-                                store.setQuantity(lineId: line.id, quantity: newQuantity)
+                            CartLineRow(line: line) { delta in
+                                store.adjustQuantity(lineId: line.id, delta: delta)
                             }
                         }
                     }
@@ -236,14 +238,8 @@ struct ScanView: View {
                     .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
             } else {
                 ForEach(store.cartLines) { line in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(line.productNameSnapshot).font(.subheadline.weight(.medium))
-                            Text("\(Money.format(line.unitPriceVndSnapshot)) × \(line.quantity)")
-                                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                        }
-                        Spacer()
-                        MoneyText(vnd: line.lineTotalVnd, font: .money(.subheadline))
+                    CartLineRow(line: line) { delta in
+                        store.adjustQuantity(lineId: line.id, delta: delta)
                     }
                 }
             }
@@ -366,8 +362,8 @@ struct CartView: View {
             } else {
                 List {
                     ForEach(store.cartLines) { line in
-                        CartLineRow(line: line) { newQuantity in
-                            store.setQuantity(lineId: line.id, quantity: newQuantity)
+                        CartLineRow(line: line) { delta in
+                            store.adjustQuantity(lineId: line.id, delta: delta)
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {

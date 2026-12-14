@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import CoreBluetooth
 import Network
+import os
 
 /// Pipeline in: Receipt → Template → PrintService → Driver → Transport (domain-v1 mục 9).
 /// Lưu đơn trước khi tạo print job; mỗi lần in lại cùng orderId, job mới.
@@ -596,58 +597,219 @@ struct DiscoveredLANPrinter: Identifiable, Hashable {
     var name: String
     var host: String
     var port: Int64
+    var serviceType: String = ""
     var id: String { "\(host):\(port)" }
 }
 
-/// Quét máy in mạng qua Bonjour: _pdl-datastream (RAW 9100), _ipp, _printer.
-/// Giả lập ESC/POS trên máy tính thường không quảng bá Bonjour nên vẫn có lối nhập IP tay.
-@MainActor
-final class LANPrinterDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
-    private let browser = NetServiceBrowser()
-    private var resolving: [NetService] = []
-    var onFound: ((DiscoveredLANPrinter) -> Void)?
+/// Trạng thái quét máy in mạng để giao diện phân biệt "đang quét" với lỗi quyền/không quét được.
+enum LANPrinterDiscoveryState: Equatable {
+    case searching
+    case failed(String)
+}
 
-    override init() {
-        super.init()
-        browser.delegate = self
-    }
+/// Quét máy in mạng qua Bonjour bằng NWBrowser: _pdl-datastream (RAW 9100), _ipp, _printer.
+///
+/// Mỗi loại dịch vụ cần một NWBrowser riêng — một browser chỉ chạy một lần quét tại một thời điểm,
+/// gọi quét loại thứ hai trên cùng browser sẽ hủy lần quét trước (đây là nguyên nhân bản cũ
+/// dùng NetServiceBrowser chỉ còn thấy _printer._tcp và bỏ sót máy đăng ký _pdl-datastream._tcp).
+/// Máy tìm thấy được resolve ra hostname/cổng rồi mới đưa vào danh sách; không lọc theo TXT record
+/// hay hãng nên giả lập/máy in thiếu TXT vẫn hiện. Giả lập không quảng bá Bonjour vẫn nhập IP tay được.
+@MainActor
+final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
+    static let serviceTypes = ["_pdl-datastream._tcp", "_ipp._tcp", "_printer._tcp"]
+
+    private let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "PrinterDiscovery")
+    private var browsers: [NWBrowser] = []
+    private var resolving: [NetService] = []
+    /// Khóa "tên|loại" của dịch vụ đã đưa vào danh sách, để gỡ khi dịch vụ biến mất.
+    private var announced: [String: DiscoveredLANPrinter] = [:]
+
+    var onFound: ((DiscoveredLANPrinter) -> Void)?
+    var onRemoved: ((DiscoveredLANPrinter) -> Void)?
+    var onStateChange: ((LANPrinterDiscoveryState) -> Void)?
 
     func start() {
-        browser.searchForServices(ofType: "_pdl-datastream._tcp", inDomain: "local.")
-        browser.searchForServices(ofType: "_ipp._tcp", inDomain: "local.")
-        browser.searchForServices(ofType: "_printer._tcp", inDomain: "local.")
+        stop()
+        announced.removeAll()
+        onStateChange?(.searching)
+        for type in Self.serviceTypes {
+            let browser = NWBrowser(for: .bonjour(type: type, domain: nil), using: NWParameters())
+            // Handler của NWBrowser là nonisolated nhưng browser chạy trên hàng đợi chính
+            // (start(queue: .main)) nên assumeIsolated là đúng và giữ thứ tự sự kiện.
+            browser.stateUpdateHandler = { [weak self] state in
+                MainActor.assumeIsolated {
+                    self?.handleState(state, type: type)
+                }
+            }
+            browser.browseResultsChangedHandler = { [weak self] _, changes in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    for change in changes {
+                        switch change {
+                        case .added(let result):
+                            self.handleAdded(result)
+                        case .removed(let result):
+                            self.handleRemoved(result)
+                        default:
+                            break
+                        }
+                    }
+                }
+            }
+            browsers.append(browser)
+            log.info("Bắt đầu quét Bonjour \(type, privacy: .public)")
+            browser.start(queue: .main)
+        }
     }
 
     func stop() {
-        browser.stop()
+        browsers.forEach { $0.cancel() }
+        browsers.removeAll()
         resolving.forEach { $0.stop() }
         resolving.removeAll()
     }
 
-    // Delegate NetService gọi trên main run loop (browser tạo trên MainActor);
-    // nonisolated + assumeIsolated để hết warning conformance của Swift concurrency.
-    nonisolated func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
-        MainActor.assumeIsolated {
-            service.delegate = self
-            resolving.append(service)
-            service.resolve(withTimeout: 5)
+    private func handleState(_ state: NWBrowser.State, type: String) {
+        switch state {
+        case .ready:
+            log.info("Quét Bonjour \(type, privacy: .public) sẵn sàng")
+        case .waiting(let error):
+            log.error("Quét Bonjour \(type, privacy: .public) đang chờ: \(String(describing: error), privacy: .public)")
+            onStateChange?(.failed("Không quét được mạng cục bộ. Hãy kiểm tra quyền Mạng cục bộ của app trong Cài đặt và Wi-Fi của điện thoại."))
+        case .failed(let error):
+            log.error("Quét Bonjour \(type, privacy: .public) thất bại: \(String(describing: error), privacy: .public)")
+            onStateChange?(.failed("Không quét được mạng cục bộ. Hãy kiểm tra quyền Mạng cục bộ của app trong Cài đặt và Wi-Fi của điện thoại."))
+        case .cancelled:
+            log.info("Quét Bonjour \(type, privacy: .public) đã dừng")
+        default:
+            break
         }
     }
 
+    private func handleAdded(_ result: NWBrowser.Result) {
+        guard case .service(let name, let type, let domain, _) = result.endpoint else { return }
+        log.info("Thấy dịch vụ Bonjour \(name, privacy: .public) (\(type, privacy: .public))")
+        let service = NetService(domain: domain, type: type, name: name)
+        service.delegate = self
+        resolving.append(service)
+        service.schedule(in: .main, forMode: .default)
+        service.resolve(withTimeout: 5)
+    }
+
+    private func handleRemoved(_ result: NWBrowser.Result) {
+        guard case .service(let name, let type, _, _) = result.endpoint else { return }
+        log.info("Dịch vụ Bonjour biến mất: \(name, privacy: .public) (\(type, privacy: .public))")
+        if let printer = announced.removeValue(forKey: "\(name)|\(Self.normalizedType(type))") {
+            onRemoved?(printer)
+        }
+    }
+
+    private func announce(name: String, type: String, host: String, port: Int64) {
+        let normalized = Self.normalizedType(type)
+        let printer = DiscoveredLANPrinter(name: name, host: host, port: port, serviceType: normalized)
+        announced["\(name)|\(normalized)"] = printer
+        log.info("Đã resolve \(name, privacy: .public) → \(host, privacy: .public):\(port)")
+        onFound?(printer)
+    }
+
+    /// Cổng in ESC/POS thô: _pdl-datastream dùng đúng cổng đã đăng ký (thường 9100);
+    /// _ipp/_printer quảng bá cổng IPP/LPD không nhận ESC/POS thô nên dùng 9100.
+    nonisolated static func printPort(serviceType: String, resolvedPort: Int) -> Int64 {
+        if normalizedType(serviceType) == "_pdl-datastream._tcp", resolvedPort > 0 {
+            return Int64(resolvedPort)
+        }
+        return 9100
+    }
+
+    /// NetService.type có dấu chấm cuối ("_ipp._tcp."), NWBrowser thì không — chuẩn hóa để khớp khóa.
+    nonisolated static func normalizedType(_ type: String) -> String {
+        type.hasSuffix(".") ? String(type.dropLast()) : type
+    }
+
+    // Delegate NetService gọi trên main run loop (đã schedule vào RunLoop.main);
+    // nonisolated + assumeIsolated để hết warning conformance của Swift concurrency.
     nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
         MainActor.assumeIsolated {
-            defer { resolving.removeAll { $0 === sender } }
-            guard let hostName = sender.hostName else { return }
+            defer { finishResolving(sender) }
+            guard let hostName = sender.hostName else {
+                log.error("Resolve \(sender.name, privacy: .public) không có hostname")
+                return
+            }
             let host = hostName.hasSuffix(".") ? String(hostName.dropLast()) : hostName
-            // Ưu tiên cổng RAW 9100 cho ESC/POS; IPP (631) không nhận ESC/POS thô nên vẫn dùng 9100.
-            onFound?(DiscoveredLANPrinter(name: sender.name, host: host, port: 9100))
+            announce(name: sender.name, type: sender.type, host: host,
+                     port: Self.printPort(serviceType: sender.type, resolvedPort: sender.port))
         }
     }
 
     nonisolated func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
         MainActor.assumeIsolated {
-            resolving.removeAll { $0 === sender }
+            defer { finishResolving(sender) }
+            log.error("Resolve \(sender.name, privacy: .public) (\(sender.type, privacy: .public)) thất bại: \(String(describing: errorDict), privacy: .public); thử kết nối trực tiếp tới service endpoint")
+            resolveViaConnection(name: sender.name, type: sender.type, domain: sender.domain)
         }
+    }
+
+    private func finishResolving(_ service: NetService) {
+        service.remove(from: .main, forMode: .default)
+        resolving.removeAll { $0 === service }
+    }
+
+    /// Dự phòng khi NetService không resolve được: kết nối tới service endpoint để lấy IP/cổng thật.
+    /// Mọi cập nhật trạng thái đều qua MainActor (hộp trạng thái ResolveConnectionState)
+    /// để handler nonisolated của NWConnection không chạm trực tiếp dữ liệu MainActor.
+    private func resolveViaConnection(name: String, type: String, domain: String) {
+        let endpoint = NWEndpoint.service(name: name, type: type, domain: domain, interface: nil)
+        let connection = NWConnection(to: endpoint, using: .tcp)
+        let resolveState = ResolveConnectionState()
+        connection.stateUpdateHandler = { [weak self] connState in
+            Task { @MainActor in
+                guard let self, !resolveState.finished else { return }
+                switch connState {
+                case .ready:
+                    resolveState.finished = true
+                    let remote = connection.currentPath?.remoteEndpoint
+                    connection.cancel()
+                    if case .hostPort(let host, let port) = remote {
+                        let hostText: String
+                        switch host {
+                        case .name(let hostName, _): hostText = hostName
+                        case .ipv4(let address): hostText = "\(address)"
+                        case .ipv6(let address): hostText = "\(address)"
+                        @unknown default: hostText = "\(host)"
+                        }
+                        let printer = DiscoveredLANPrinter(
+                            name: name, host: hostText,
+                            port: Self.printPort(serviceType: type, resolvedPort: Int(port.rawValue)),
+                            serviceType: type)
+                        self.announced["\(name)|\(Self.normalizedType(type))"] = printer
+                        self.log.info("Resolve qua kết nối \(name, privacy: .public) → \(printer.host, privacy: .public):\(printer.port)")
+                        self.onFound?(printer)
+                    } else {
+                        self.log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
+                    }
+                case .failed, .cancelled:
+                    resolveState.finished = true
+                    connection.cancel()
+                    self.log.error("Không resolve được \(name, privacy: .public) (\(type, privacy: .public)) bằng cả NetService lẫn kết nối trực tiếp")
+                default:
+                    break
+                }
+            }
+        }
+        connection.start(queue: .main)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let self, !resolveState.finished else { return }
+            resolveState.finished = true
+            connection.cancel()
+            self.log.error("Resolve \(name, privacy: .public) (\(type, privacy: .public)) quá thời gian chờ 5 giây")
+        }
+    }
+
+    /// Hộp trạng thái cho một lần resolve qua kết nối; chỉ chạm trên MainActor.
+    @MainActor
+    private final class ResolveConnectionState {
+        var finished = false
     }
 }
 
@@ -685,9 +847,11 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     private var targetIdentifier: UUID?
 
     /// Nhận diện máy in BLE: quảng bá service máy in đã biết, hoặc tên chứa từ khóa máy in.
-    static func isLikelyPrinter(name: String?, advertisementData: [String: Any]) -> Bool {
+    /// Hàm thuần, nonisolated để test và mọi ngữ cảnh gọi được.
+    nonisolated static func isLikelyPrinter(name: String?, advertisementData: [String: Any]) -> Bool {
+        let knownServiceUUIDs: Set<String> = ["FFE0", "18F0", "FF00", "49535343-FE7D-4AE5-8FA9-9FAFD205E455"]
         if let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID],
-           services.contains(where: { knownServices.contains($0) }) {
+           services.contains(where: { knownServiceUUIDs.contains($0.uuidString) }) {
             return true
         }
         guard let name, !name.isEmpty else { return false }
@@ -855,12 +1019,16 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
 /// không tự tạo hồ sơ này nên không ảnh hưởng kiểm thử máy in thật.
 @MainActor
 final class LANPrinterTransport {
+    private let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "PrinterLAN")
+
     func send(data: Data, host: String?, port: Int64) async -> Result<Void, PrintTransportError> {
         let trimmedHost = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmedHost.isEmpty, port > 0, port <= 65_535,
               let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
+            log.error("Endpoint LAN không hợp lệ: host='\(trimmedHost, privacy: .public)' port=\(port)")
             return .failure(.invalidEndpoint)
         }
+        log.info("Kết nối máy in LAN \(trimmedHost, privacy: .public):\(port), gửi \(data.count) byte")
         let connection = NWConnection(host: NWEndpoint.Host(trimmedHost), port: nwPort, using: .tcp)
         return await withCheckedContinuation { continuation in
             var finished = false
@@ -876,6 +1044,7 @@ final class LANPrinterTransport {
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
+                    self.log.info("Đã kết nối \(trimmedHost, privacy: .public):\(port), bắt đầu gửi dữ liệu in")
                     sendStarted = true
                     connection.send(content: data, completion: .contentProcessed { error in
                         if error != nil {
@@ -888,7 +1057,10 @@ final class LANPrinterTransport {
                             }
                         }
                     })
-                case .failed, .cancelled:
+                case .failed(let error):
+                    self.log.error("Kết nối \(trimmedHost, privacy: .public):\(port) thất bại (đã gửi byte: \(sendStarted)): \(String(describing: error), privacy: .public)")
+                    finish(.failure(.connectionFailed))
+                case .cancelled:
                     finish(.failure(.connectionFailed))
                 default:
                     break
@@ -1004,9 +1176,13 @@ final class PrintService {
 
     /// Một lần tìm cho cả hai đường: Bluetooth BLE và máy in mạng Bonjour.
     func startUnifiedDiscovery(onBLEFound: @escaping (String, String, Bool) -> Void,
-                               onLANFound: @escaping (DiscoveredLANPrinter) -> Void) {
+                               onLANFound: @escaping (DiscoveredLANPrinter) -> Void,
+                               onLANRemoved: @escaping (DiscoveredLANPrinter) -> Void = { _ in },
+                               onLANState: @escaping (LANPrinterDiscoveryState) -> Void = { _ in }) {
         startDiscovery(onFound: onBLEFound)
         lanDiscovery.onFound = onLANFound
+        lanDiscovery.onRemoved = onLANRemoved
+        lanDiscovery.onStateChange = onLANState
         lanDiscovery.start()
     }
 

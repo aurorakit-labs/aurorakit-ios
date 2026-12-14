@@ -273,6 +273,29 @@ public struct AppDatabase {
                 t.add(column: "topProductQuantity", .integer).notNull().defaults(to: 0)
             }
         }
+        migrator.registerMigration("v5") { db in
+            // Nhiều tài khoản nhận VietQR cho một shop, đúng một tài khoản đang dùng (isActive).
+            // Bảng cũ khóa theo shopId nên phải dựng lại bảng với id riêng; tài khoản cũ thành đang dùng.
+            try db.create(table: "payment_account_new") { t in
+                t.column("id", .text).primaryKey()
+                t.column("shopId", .text).notNull().references("shop", onDelete: .cascade)
+                t.column("bankBin", .text).notNull()
+                t.column("bankName", .text).notNull()
+                t.column("accountNumber", .text).notNull()
+                t.column("accountName", .text).notNull()
+                t.column("enabled", .boolean).notNull().defaults(to: true)
+                t.column("isActive", .boolean).notNull().defaults(to: false)
+                t.column("updatedAtUtc", .integer).notNull()
+            }
+            try db.execute(sql: """
+                INSERT INTO payment_account_new (id, shopId, bankBin, bankName, accountNumber, accountName, enabled, isActive, updatedAtUtc)
+                SELECT 'pa-' || shopId, shopId, bankBin, bankName, accountNumber, accountName, enabled, 1, updatedAtUtc
+                FROM payment_account
+                """)
+            try db.drop(table: "payment_account")
+            try db.rename(table: "payment_account_new", to: "payment_account")
+            try db.create(index: "payment_account_shop", on: "payment_account", columns: ["shopId"])
+        }
         return migrator
     }
 }
@@ -572,22 +595,24 @@ struct PrinterProfileRecord: Codable, FetchableRecord, PersistableRecord {
 
 struct PaymentAccountRecord: Codable, FetchableRecord, PersistableRecord {
     static let databaseTableName = "payment_account"
+    var id: String
     var shopId: String
     var bankBin: String
     var bankName: String
     var accountNumber: String
     var accountName: String
     var enabled: Bool
+    var isActive: Bool
     var updatedAtUtc: Int64
     init(_ c: PaymentAccountConfig) {
-        shopId = c.shopId; bankBin = c.bankBin; bankName = c.bankName
+        id = c.id; shopId = c.shopId; bankBin = c.bankBin; bankName = c.bankName
         accountNumber = c.accountNumber; accountName = c.accountName
-        enabled = c.enabled; updatedAtUtc = c.updatedAtUtc
+        enabled = c.enabled; isActive = c.isActive; updatedAtUtc = c.updatedAtUtc
     }
     var domain: PaymentAccountConfig {
-        PaymentAccountConfig(shopId: shopId, bankBin: bankBin, bankName: bankName,
+        PaymentAccountConfig(id: id, shopId: shopId, bankBin: bankBin, bankName: bankName,
                              accountNumber: accountNumber, accountName: accountName,
-                             enabled: enabled, updatedAtUtc: updatedAtUtc)
+                             enabled: enabled, isActive: isActive, updatedAtUtc: updatedAtUtc)
     }
 }
 

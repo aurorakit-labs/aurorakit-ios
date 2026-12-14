@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Widget doanh thu/số đơn (page Figma 08 — ngoài S23).
 /// Home Screen: doanh thu hôm nay + biểu đồ 7 ngày + sản phẩm bán chạy, nền gradient Aqua.
-/// Lock Screen: cùng nội dung doanh thu + biểu đồ 7 ngày trong khung accessory iOS cho phép.
+/// Lock Screen: doanh thu + số đơn đọc rõ trong khung accessory (biểu đồ chi tiết ở cỡ vừa Home Screen).
 /// Deep link mở đúng shop: quaytaphoa://shop/<id>/revenue.
 struct WidgetSnapshotData: Codable {
     var shopId: String
@@ -97,16 +97,26 @@ func formatVND(_ vnd: Int64) -> String {
     return (vnd < 0 ? "-" : "") + digits + grouped + " đ"
 }
 
-/// Rút gọn tiền cho widget nhỏ: 3.100.000 đ → 3,1 tr; 57.500 đ giữ nguyên.
+/// Rút gọn tiền cho widget: 7.200.000 đ → "7,2 tr"; 1.250.000.000 đ → "1,3 tỷ";
+/// dưới 1 triệu giữ nguyên "57.500 đ". Khớp Money.compact phía app (test ở FixtureTests).
 func formatVNDCompact(_ vnd: Int64) -> String {
-    if vnd >= 1_000_000 {
-        let millions = Double(vnd) / 1_000_000
-        let text = millions.truncatingRemainder(dividingBy: 1) == 0
-            ? String(format: "%.0f", millions)
-            : String(format: "%.1f", millions).replacingOccurrences(of: ".", with: ",")
-        return "\(text) tr"
+    let negative = vnd < 0
+    let value = negative ? -vnd : vnd
+    func scaled(_ divisor: Int64, _ unit: String) -> String {
+        // Làm tròn nửa lên (1,25 → 1,3), đồng bộ với Money.compact ở target app.
+        let tenths = Int((Double(value) / Double(divisor) * 10).rounded())
+        let text = tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10),\(tenths % 10)"
+        return "\(text) \(unit)"
     }
-    return formatVND(vnd)
+    let body: String
+    if value >= 1_000_000_000 {
+        body = scaled(1_000_000_000, "tỷ")
+    } else if value >= 1_000_000 {
+        body = scaled(1_000_000, "tr")
+    } else {
+        return formatVND(vnd)
+    }
+    return (negative ? "-" : "") + body
 }
 
 enum WidgetPalette {
@@ -287,37 +297,51 @@ struct RevenueWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: - Lock Screen (cùng nội dung với widget màn hình chính, trong giới hạn kích thước iOS cho phép)
+    // MARK: - Lock Screen (ưu tiên số liệu đọc được; biểu đồ 7 ngày chi tiết ở widget Màn hình chính cỡ vừa)
 
+    /// Khung accessoryRectangular hẹp (~172×76pt): bỏ biểu đồ để doanh thu và số đơn
+    /// dùng trọn chiều ngang/chiều cao iOS cấp, không bị cắt thành "7,…".
+    /// Tên shop dài bị cắt trước; doanh thu và số đơn luôn giữ đủ nhờ định dạng gọn + co chữ.
     private func lockRectangular(_ snapshot: WidgetSnapshotData) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 3) {
-                    Image(systemName: "storefront.fill").font(.caption2)
-                    Text(snapshot.shopName).font(.caption.weight(.semibold)).lineLimit(1)
-                }
-                Text(formatVNDCompact(snapshot.revenueVnd))
-                    .font(.title3.bold().monospacedDigit()).lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .widgetAccentable()
-                HStack(spacing: 5) {
-                    Text("\(snapshot.orderCount) đơn").font(.caption2)
-                    if let change = snapshot.changePercent {
-                        Label("\(abs(change))%", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
-                            .font(.caption2.bold())
-                    }
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 4) {
+                Image(systemName: "storefront.fill").font(.caption2)
+                Text(snapshot.shopName)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let change = snapshot.changePercent {
+                    Label("\(abs(change))%", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
+                        .font(.caption2.bold())
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
-            Spacer(minLength: 0)
-            RevenueBars(values: snapshot.chartRevenues, barColor: .primary, todayColor: .primary, height: 42)
-                .frame(width: 84)
+            Text(formatVNDCompact(snapshot.revenueVnd))
+                .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.45)
+                .layoutPriority(1)
                 .widgetAccentable()
+            HStack(spacing: 5) {
+                Text("\(snapshot.orderCount) đơn hôm nay")
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 4)
+                Text(updatedText(snapshot.updatedAtUtc))
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private func lockInline(_ snapshot: WidgetSnapshotData) -> some View {
-        Label("\(snapshot.shopName) · \(formatVNDCompact(snapshot.revenueVnd)) · \(snapshot.orderCount) đơn", systemImage: "storefront.fill")
+        // Số liệu đứng trước tên shop để phần bị iOS cắt là tên shop, không phải doanh thu.
+        Label("\(formatVNDCompact(snapshot.revenueVnd)) · \(snapshot.orderCount) đơn · \(snapshot.shopName)", systemImage: "storefront.fill")
     }
 
     private func lockCircular(_ snapshot: WidgetSnapshotData) -> some View {
@@ -326,10 +350,10 @@ struct RevenueWidgetView: View {
             VStack(spacing: 0) {
                 Text(formatVNDCompact(snapshot.revenueVnd))
                     .font(.headline.bold().monospacedDigit())
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.45)
                     .lineLimit(1)
                     .widgetAccentable()
-                Text("\(snapshot.orderCount) đơn").font(.caption2)
+                Text("\(snapshot.orderCount) đơn").font(.caption2).lineLimit(1)
             }
             .padding(4)
         }
@@ -357,7 +381,7 @@ struct RevenueWidget: Widget {
                 }
         }
         .configurationDisplayName("Doanh thu hôm nay")
-        .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy — cả trên màn hình chính và màn hình khóa.")
+        .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy trên màn hình chính; doanh thu và số đơn trên màn hình khóa.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline, .accessoryCircular])
     }
 }
@@ -367,4 +391,35 @@ struct QuayTapHoaWidgetBundle: WidgetBundle {
     var body: some Widget {
         RevenueWidget()
     }
+}
+
+// MARK: - Preview Lock Screen (tên shop dài, doanh thu lớn, chưa có đơn)
+
+#Preview("Lock Screen — tên dài, doanh thu lớn", as: .accessoryRectangular) {
+    RevenueWidget()
+} timeline: {
+    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
+        shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-14",
+        revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
+        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+        topProductName: "Mì Hảo Hảo", topProductQuantity: 40))
+}
+
+#Preview("Lock Screen — chưa có đơn", as: .accessoryRectangular) {
+    RevenueWidget()
+} timeline: {
+    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
+        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
+        revenueVnd: 0, orderCount: 0, updatedAtUtc: 1_765_570_000_000))
+}
+
+#Preview("Lock Screen — doanh thu tỷ", as: .accessoryRectangular) {
+    RevenueWidget()
+} timeline: {
+    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
+        shopId: "s1", shopName: "Siêu thị mini An Bình", businessDate: "2026-12-14",
+        revenueVnd: 1_250_000_000, orderCount: 312, updatedAtUtc: 1_765_570_000_000,
+        dailyRevenues: [900_000_000, 1_100_000_000, 850_000_000, 1_000_000_000, 1_050_000_000, 1_180_000_000, 1_250_000_000],
+        dailyOrderCounts: [240, 280, 210, 260, 275, 300, 312]))
 }

@@ -15,6 +15,27 @@ public enum Money {
         return (negative ? "-" : "") + grouped + " đ"
     }
 
+    /// Rút gọn tiền cho widget/không gian hẹp: 7.200.000 → "7,2 tr", 1.250.000.000 → "1,3 tỷ",
+    /// dưới 1 triệu giữ định dạng đầy đủ "575.000 đ". Làm tròn nửa lên (1,25 → 1,3).
+    public static func compact(_ vnd: Int64) -> String {
+        let negative = vnd < 0
+        let value = negative ? -vnd : vnd
+        func scaled(_ divisor: Int64, _ unit: String) -> String {
+            let tenths = Int((Double(value) / Double(divisor) * 10).rounded())
+            let text = tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10),\(tenths % 10)"
+            return "\(text) \(unit)"
+        }
+        let body: String
+        if value >= 1_000_000_000 {
+            body = scaled(1_000_000_000, "tỷ")
+        } else if value >= 1_000_000 {
+            body = scaled(1_000_000, "tr")
+        } else {
+            return format(vnd)
+        }
+        return (negative ? "-" : "") + body
+    }
+
     /// Định dạng ngay khi đang gõ: chỉ giữ chữ số, nhóm hàng nghìn bằng dấu chấm,
     /// bỏ số 0 ở đầu (trừ khi giá trị là 0). Trả "" khi không còn chữ số nào.
     public static func groupedInput(_ text: String) -> String {
