@@ -105,8 +105,16 @@ final class VietQRPaymentAccountUITests: XCTestCase {
 
         // Mở lại MB: phải là tài khoản đang dùng (toggle bị khóa + ghi chú đang dùng).
         waitTap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "MB Bank")).firstMatch)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Đây là tài khoản đang dùng")).firstMatch
-            .waitForExistence(timeout: 5), "MB Bank chưa trở thành tài khoản đang dùng")
+        let activeNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Đây là tài khoản đang dùng")).firstMatch
+        var swipes = 0
+        while !activeNote.exists && swipes < 8 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(activeNote.waitForExistence(timeout: 5), "MB Bank chưa trở thành tài khoản đang dùng")
+        let activeToggle = app.switches["makeActiveToggle"]
+        XCTAssertTrue(activeToggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(activeToggle.value as? String, "1", "Toggle Đang dùng của MB Bank phải bật")
         app.buttons["Hủy"].firstMatch.tap()
 
         // 4) Thoát/mở lại app: cấu hình được giữ nguyên.
