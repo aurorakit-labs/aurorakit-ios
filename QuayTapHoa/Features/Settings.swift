@@ -1,5 +1,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if DEBUG
+import os
+#endif
 
 /// S20 Cài đặt / Backup: hub cài đặt — shop, Pro, quầy chung, máy in, sao lưu/khôi phục.
 struct SettingsView: View {
@@ -98,8 +101,13 @@ struct SettingsView: View {
 /// S18 Danh sách shop: chọn/đổi shop, tạo shop mới (nhiều shop là Pro).
 struct ShopListView: View {
     @Environment(AppStore.self) private var store
-    @State private var showCreate = false
-    @State private var showPro = false
+    @State private var activeSheet: ShopListSheet?
+
+    private enum ShopListSheet: Identifiable {
+        case create
+        case pro
+        var id: String { self == .create ? "create" : "pro" }
+    }
 
     var body: some View {
         List {
@@ -124,14 +132,14 @@ struct ShopListView: View {
             Section {
                 if store.isPro || store.shops.isEmpty {
                     Button {
-                        showCreate = true
+                        activeSheet = .create
                     } label: {
                         Label("Tạo cửa hàng mới", systemImage: "plus.circle.fill")
                     }
                     .frame(minHeight: AppTheme.minTouch)
                 } else {
                     Button {
-                        showPro = true
+                        activeSheet = .pro
                     } label: {
                         Label("Tạo thêm cửa hàng (Pro)", systemImage: "crown.fill")
                     }
@@ -142,11 +150,13 @@ struct ShopListView: View {
             }
         }
         .navigationTitle("Danh sách shop")
-        .sheet(isPresented: $showCreate) {
-            NavigationStack { CreateShopView() }
-        }
-        .sheet(isPresented: $showPro) {
-            NavigationStack { ProView() }
+        .sheet(item: $activeSheet) { sheet in
+            NavigationStack {
+                switch sheet {
+                case .create: CreateShopView()
+                case .pro: ProView()
+                }
+            }
         }
     }
 }
@@ -399,10 +409,29 @@ struct ShopProfileView: View {
 /// Shop giữ được nhiều tài khoản; tài khoản "Đang dùng" là tài khoản tạo QR và đồng bộ sang nhân viên.
 struct PaymentAccountView: View {
     @Environment(AppStore.self) private var store
-    @State private var editingAccount: PaymentAccountConfig?
-    @State private var creatingAccount = false
+    // Một sheet duy nhất theo enum: hai modifier .sheet trên cùng một view
+    // (item + isPresented) khiến sheet thứ hai không trình bày được trên iOS —
+    // chạm "Thêm tài khoản nhận tiền" không mở form và không có log.
+    @State private var activeSheet: PaymentAccountSheet?
     @State private var message: String?
     @State private var errorText: String?
+
+    private enum PaymentAccountSheet: Identifiable {
+        case create
+        case edit(PaymentAccountConfig)
+
+        var id: String {
+            switch self {
+            case .create: return "create"
+            case .edit(let account): return "edit-\(account.id)"
+            }
+        }
+
+        var account: PaymentAccountConfig? {
+            if case .edit(let account) = self { return account }
+            return nil
+        }
+    }
 
     var body: some View {
         Form {
@@ -419,7 +448,7 @@ struct PaymentAccountView: View {
                 }
                 ForEach(store.paymentAccounts) { account in
                     Button {
-                        editingAccount = account
+                        activeSheet = .edit(account)
                     } label: {
                         HStack(spacing: AppTheme.space12) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -466,11 +495,18 @@ struct PaymentAccountView: View {
                 }
                 if !store.isStaff {
                     Button {
-                        creatingAccount = true
+                        #if DEBUG
+                        Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "VietQR")
+                            .info("Chạm Thêm tài khoản nhận tiền: mở form tạo tài khoản")
+                        #endif
+                        activeSheet = .create
                     } label: {
                         Label("Thêm tài khoản nhận tiền", systemImage: "plus.circle.fill")
                             .frame(minHeight: AppTheme.minTouch)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("addPaymentAccountButton")
                 }
             } header: {
                 Text("Tài khoản nhận tiền")
@@ -503,17 +539,9 @@ struct PaymentAccountView: View {
         .dismissKeyboardOnTap()
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Thanh toán VietQR")
-        .sheet(item: $editingAccount) { account in
+        .sheet(item: $activeSheet) { sheet in
             NavigationStack {
-                PaymentAccountEditorView(account: account) { savedMessage in
-                    message = savedMessage
-                    errorText = nil
-                }
-            }
-        }
-        .sheet(isPresented: $creatingAccount) {
-            NavigationStack {
-                PaymentAccountEditorView(account: nil) { savedMessage in
+                PaymentAccountEditorView(account: sheet.account) { savedMessage in
                     message = savedMessage
                     errorText = nil
                 }
@@ -607,6 +635,7 @@ struct PaymentAccountEditorView: View {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Chọn ngân hàng nhận tiền, hiện tại \(effectiveBankName)")
+                .accessibilityIdentifier("bankPickerButton")
                 if useCustomBank {
                     TextField("Tên ngân hàng", text: $customBankName)
                     TextField("Mã BIN (6 chữ số)", text: $customBin)
@@ -615,12 +644,15 @@ struct PaymentAccountEditorView: View {
                         .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 }
                 TextField("Số tài khoản", text: $accountNumber)
+                    .accessibilityIdentifier("accountNumberField")
                     .keyboardType(.asciiCapable)
                     .textInputAutocapitalization(.characters)
                 TextField("Tên chủ tài khoản", text: $accountName)
+                    .accessibilityIdentifier("accountNameField")
                     .textInputAutocapitalization(.characters)
                 Toggle("Bật VietQR cho tài khoản này", isOn: $enabled)
                 Toggle("Dùng tài khoản này khi thanh toán", isOn: $makeActive)
+                    .accessibilityIdentifier("makeActiveToggle")
                     .disabled(account?.isActive == true)
                 if account?.isActive == true {
                     Text("Đây là tài khoản đang dùng. Muốn đổi, hãy mở tài khoản khác và bật \"Dùng tài khoản này khi thanh toán\".")
@@ -647,6 +679,7 @@ struct PaymentAccountEditorView: View {
                 PrimaryButton(title: "Lưu tài khoản VietQR", systemImage: "checkmark.circle.fill", isEnabled: !store.isStaff) {
                     save()
                 }
+                .accessibilityIdentifier("savePaymentAccountButton")
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }

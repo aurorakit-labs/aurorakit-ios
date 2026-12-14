@@ -5,8 +5,19 @@ import CoreBluetooth
 struct PrintersView: View {
     @Environment(AppStore.self) private var store
     @State private var profiles: [PrinterProfile] = []
-    @State private var showDiscovery = false
-    @State private var newLANProfile: PrinterProfile?
+    // Một sheet duy nhất theo enum (nhiều .sheet trên cùng view khiến sheet sau không mở được).
+    @State private var activeSheet: PrintersSheet?
+
+    private enum PrintersSheet: Identifiable {
+        case discovery
+        case newProfile(PrinterProfile)
+        var id: String {
+            switch self {
+            case .discovery: return "discovery"
+            case .newProfile(let profile): return "newProfile-\(profile.id)"
+            }
+        }
+    }
 
     var body: some View {
         List {
@@ -55,7 +66,7 @@ struct PrintersView: View {
             }
             Section {
                 PrimaryButton(title: "Tìm máy in", systemImage: "magnifyingglass") {
-                    showDiscovery = true
+                    activeSheet = .discovery
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
@@ -65,11 +76,15 @@ struct PrintersView: View {
         }
         .navigationTitle("Máy in của tôi")
         .onAppear { reload() }
-        .sheet(isPresented: $showDiscovery) {
-            NavigationStack { PrinterDiscoveryView() }
-        }
-        .sheet(item: $newLANProfile) { profile in
-            NavigationStack { PrinterConfigView(profile: profile, isNew: true) }
+        .sheet(item: $activeSheet) { sheet in
+            NavigationStack {
+                switch sheet {
+                case .discovery:
+                    PrinterDiscoveryView()
+                case .newProfile(let profile):
+                    PrinterConfigView(profile: profile, isNew: true)
+                }
+            }
         }
     }
 
@@ -316,6 +331,13 @@ struct PrinterConfigView: View {
                     Text("Chữ gốc máy in").tag("native")
                 }
                 .frame(minHeight: AppTheme.minTouch)
+                if profile.encodingFallback == "native" {
+                    Text("Chữ gốc chỉ đúng dấu trên máy in có bảng mã tiếng Việt. Máy không hỗ trợ sẽ in lỗi dấu, mất watermark ảnh và có thể ra ký tự rác — khi đó hãy chuyển về Bitmap rồi in thử lại.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.error)
+                } else {
+                    Text("Bitmap in phiếu dạng ảnh: tiếng Việt đủ dấu, watermark và QR giữ nguyên trên mọi máy in nhiệt.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                }
             }
             Section {
                 PrimaryButton(title: "In thử", systemImage: "printer.fill", isLoading: isTesting) {

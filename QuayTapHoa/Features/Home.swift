@@ -1,13 +1,16 @@
 import SwiftUI
+import Charts
 
 /// S03 Home chủ / S04 Home nhân viên.
-/// Chủ: doanh thu hôm nay, số đơn, lối tắt Quầy chung + Máy in, trạng thái đơn chờ gửi.
+/// Chủ: dashboard doanh thu gọn (Ngày/Tuần/Tháng/Năm) + nút quét nổi bật.
 /// Nhân viên: chỉ bán hàng, KHÔNG thấy doanh thu.
 struct HomeView: View {
     @Environment(AppStore.self) private var store
     var onStartSelling: () -> Void
     var onOpenOrders: () -> Void
     var onOpenSettings: () -> Void
+    @State private var dashboardPeriod: RevenuePeriod = .day
+    @State private var dashboardSummary: RevenueSummary?
 
     var body: some View {
         ScrollView {
@@ -48,29 +51,9 @@ struct HomeView: View {
     // S03
     private var ownerHome: some View {
         VStack(spacing: AppTheme.space16) {
-            VStack(alignment: .leading, spacing: AppTheme.space8) {
-                Text("Doanh thu hôm nay").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
-                MoneyText(vnd: store.todayRevenue?.revenueVnd ?? 0, font: .moneyTotal())
-                HStack(spacing: AppTheme.space16) {
-                    Label("\(store.todayRevenue?.orderCount ?? 0) đơn", systemImage: "receipt")
-                    if (store.todayRevenue?.cancelledCount ?? 0) > 0 {
-                        Label("\(store.todayRevenue?.cancelledCount ?? 0) đơn hủy", systemImage: "xmark.circle")
-                    }
-                }
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.palette.textSecondary)
-                NavigationLink {
-                    RevenueView()
-                } label: {
-                    Label("Xem doanh thu chi tiết", systemImage: "chart.bar.fill")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .frame(minHeight: AppTheme.minTouch)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .cardStyle()
-
             PrimaryButton(title: "Quét mã bán hàng", systemImage: "barcode.viewfinder", action: onStartSelling)
+
+            dashboardCard
 
             HStack(spacing: AppTheme.space12) {
                 NavigationLink {
@@ -96,6 +79,62 @@ struct HomeView: View {
                 shortcutLabel(title: "Đơn hàng gần đây", systemImage: "list.bullet.rectangle.fill")
             }
         }
+    }
+
+    /// Dashboard gọn trên Trang chủ: shop đang bán được bao nhiêu, tăng/giảm ra sao.
+    private var dashboardCard: some View {
+        VStack(alignment: .leading, spacing: AppTheme.space12) {
+            HStack {
+                Text("Doanh thu").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+                Spacer()
+                if let summary = dashboardSummary {
+                    Text(summary.range.label).font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                }
+            }
+            Picker("Kỳ doanh thu", selection: $dashboardPeriod) {
+                ForEach(RevenuePeriod.allCases, id: \.self) { period in
+                    Text(period.title).tag(period)
+                }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: dashboardPeriod) { _, _ in loadDashboard() }
+
+            if let summary = dashboardSummary {
+                MoneyText(vnd: summary.revenueVnd, font: .moneyTotal())
+                RevenueDeltaText(summary: summary)
+                HStack(spacing: AppTheme.space16) {
+                    Label("\(summary.paidOrderCount) đơn đã thanh toán", systemImage: "receipt")
+                    Label("TB \(Money.format(summary.averageOrderVnd))/đơn", systemImage: "divide.circle")
+                    if summary.cancelledCount > 0 {
+                        Label("\(summary.cancelledCount) đơn hủy", systemImage: "xmark.circle")
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.palette.textSecondary)
+
+                RevenueTrendChart(buckets: summary.trend, compact: true)
+                    .frame(height: 110)
+
+                NavigationLink {
+                    RevenueView(initialPeriod: dashboardPeriod, initialAnchor: Date())
+                } label: {
+                    Label("Xem chi tiết doanh thu", systemImage: "chart.bar.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .frame(minHeight: AppTheme.minTouch)
+            } else {
+                Text("Chưa có dữ liệu doanh thu cho kỳ này.")
+                    .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+        .onAppear { loadDashboard() }
+        .onChange(of: store.currentShop?.id) { _, _ in loadDashboard() }
+    }
+
+    private func loadDashboard() {
+        dashboardSummary = store.revenueSummary(period: dashboardPeriod, anchor: Date())
     }
 
     // S04 — nhân viên chỉ bán hàng, không doanh thu, không cài đặt hệ thống.

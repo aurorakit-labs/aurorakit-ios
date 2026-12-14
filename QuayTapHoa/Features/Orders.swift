@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 /// S12 Danh sách đơn: phân trang, trạng thái đang gửi đơn (chờ ACK) cho staff.
 struct OrderListView: View {
@@ -254,86 +255,289 @@ struct CancelOrderSheet: View {
     }
 }
 
-/// S14 Doanh thu ngày theo timezone shop; doanh thu theo quầy là Pro.
+/// Dòng so sánh với kỳ trước: % khi kỳ trước > 0, thông tin có nghĩa khi kỳ trước bằng 0.
+struct RevenueDeltaText: View {
+    var summary: RevenueSummary
+
+    var body: some View {
+        let comparison = summary.isPartialComparison ? "cùng thời điểm kỳ trước" : "kỳ trước"
+        if let percent = summary.deltaPercent {
+            let up = summary.deltaVnd >= 0
+            Label("\(up ? "+" : "")\(Self.formatPercent(percent)) so với \(comparison) (\(Money.format(summary.deltaVnd)))",
+                  systemImage: up ? "arrow.up.right.circle.fill" : "arrow.down.right.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(up ? AppTheme.palette.success : AppTheme.palette.error)
+        } else if summary.revenueVnd > 0 {
+            Label("Kỳ trước chưa có doanh thu — kỳ này \(Money.format(summary.revenueVnd))",
+                  systemImage: "sparkles")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.palette.success)
+        } else {
+            Label("Chưa có doanh thu ở cả hai kỳ", systemImage: "minus.circle")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.palette.textSecondary)
+        }
+    }
+
+    static func formatPercent(_ value: Double) -> String {
+        let text = String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",")
+        return "\(text)%"
+    }
+}
+
+/// Biểu đồ xu hướng doanh thu theo cột (giờ/ngày/tháng tùy kỳ).
+struct RevenueTrendChart: View {
+    var buckets: [RevenueTrendBucket]
+    var compact: Bool = false
+
+    var body: some View {
+        let maxRevenue = max(buckets.map(\.revenueVnd).max() ?? 0, 1)
+        let labelStep = max(1, buckets.count / (compact ? 6 : 8))
+        Chart(Array(buckets.enumerated()), id: \.offset) { index, bucket in
+            BarMark(
+                x: .value("Mốc", index),
+                y: .value("Doanh thu", bucket.revenueVnd)
+            )
+            .foregroundStyle(AppTheme.palette.primaryButton)
+            .cornerRadius(2)
+        }
+        .chartYScale(domain: 0...maxRevenue)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: compact ? 3 : 4)) { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let vnd = value.as(Double.self) {
+                        Text(Money.compact(Int64(vnd))).font(.caption2)
+                    }
+                }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: .stride(by: labelStep)) { value in
+                AxisValueLabel {
+                    if let raw = value.as(Double.self) {
+                        let index = Int(raw.rounded())
+                        if buckets.indices.contains(index) {
+                            Text(buckets[index].label).font(.caption2)
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityLabel("Biểu đồ xu hướng doanh thu")
+    }
+}
+
+/// S14 Doanh thu theo kỳ (Ngày/Tuần/Tháng/Năm) theo múi giờ shop; doanh thu theo quầy là Pro.
 /// Nhân viên không vào được màn này từ UI (Home nhân viên không có lối tắt doanh thu).
 struct RevenueView: View {
     @Environment(AppStore.self) private var store
-    @State private var selectedDate = Date()
-    @State private var revenue: StoreRepository.DayRevenue?
-    @State private var byDevice: [(deviceId: String, revenueVnd: Int64, orderCount: Int64)] = []
-    @State private var deviceNames: [String: String] = [:]
+    @State private var period: RevenuePeriod
+    @State private var anchor: Date
+    @State private var summary: RevenueSummary?
 
-    private var businessDate: String {
-        TimeUtil.businessDate(for: selectedDate, timezoneId: store.currentShop?.timezone ?? "Asia/Ho_Chi_Minh")
+    init(initialPeriod: RevenuePeriod = .day, initialAnchor: Date = Date()) {
+        _period = State(initialValue: initialPeriod)
+        _anchor = State(initialValue: initialAnchor)
+    }
+
+    private var currentRange: RevenuePeriodRange? { summary?.range }
+    private var canGoNext: Bool {
+        guard let range = currentRange else { return false }
+        return range.end <= Date()
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: AppTheme.space16) {
-                DatePicker("Ngày", selection: $selectedDate, displayedComponents: .date)
-                    .frame(minHeight: AppTheme.minTouch)
-                    .onChange(of: selectedDate) { _, _ in load() }
-
-                VStack(alignment: .leading, spacing: AppTheme.space8) {
-                    Text("Doanh thu \(businessDate)").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
-                    MoneyText(vnd: revenue?.revenueVnd ?? 0, font: .moneyTotal())
-                    HStack(spacing: AppTheme.space16) {
-                        Label("\(revenue?.orderCount ?? 0) đơn đã thanh toán", systemImage: "checkmark.circle.fill")
-                        Label("\(revenue?.cancelledCount ?? 0) đơn hủy (không tính)", systemImage: "xmark.circle")
-                    }
-                    .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                periodControls
+                if let summary {
+                    kpiCard(summary)
+                    trendCard(summary)
+                    topProductsCard(summary)
+                    paymentCard(summary)
+                    counterCard(summary)
+                    cancelledCard(summary)
+                } else {
+                    Text("Chưa có dữ liệu doanh thu cho kỳ này.")
+                        .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .cardStyle()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .cardStyle()
-
-                VStack(alignment: .leading, spacing: AppTheme.space12) {
-                    HStack {
-                        Text("Doanh thu theo quầy").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
-                        if !store.isPro {
-                            StatusBadge(text: "Pro", systemImage: "crown.fill", color: AppTheme.palette.accentOrange)
-                        }
-                    }
-                    if store.isPro {
-                        if byDevice.isEmpty {
-                            Text("Chưa có đơn nào trong ngày này.").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
-                        } else {
-                            ForEach(byDevice, id: \.deviceId) { row in
-                                HStack {
-                                    Text(deviceNames[row.deviceId] ?? (row.deviceId == store.deviceId ? "Quầy này" : "Quầy nhân viên"))
-                                        .font(.subheadline)
-                                    Spacer()
-                                    Text("\(row.orderCount) đơn").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                                    MoneyText(vnd: row.revenueVnd, font: .money(.headline))
-                                }
-                            }
-                        }
-                    } else {
-                        Text("Gói Pro cho phép xem doanh thu tách theo từng quầy. Doanh thu tổng ở trên vẫn dùng miễn phí.")
-                            .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
-                        NavigationLink {
-                            ProView()
-                        } label: {
-                            Label("Xem gói Pro", systemImage: "crown.fill").font(.subheadline.weight(.semibold))
-                        }
-                        .frame(minHeight: AppTheme.minTouch)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .cardStyle()
             }
             .padding(AppTheme.space16)
         }
         .background(AppTheme.palette.appBackground)
         .navigationTitle("Doanh thu")
         .onAppear { load() }
+        .onChange(of: period) { _, _ in anchor = Date(); load() }
+    }
+
+    private var periodControls: some View {
+        VStack(spacing: AppTheme.space12) {
+            Picker("Kỳ", selection: $period) {
+                ForEach(RevenuePeriod.allCases, id: \.self) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            HStack {
+                Button {
+                    shift(by: -1)
+                } label: {
+                    Image(systemName: "chevron.left").frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+                }
+                .accessibilityLabel("Kỳ trước")
+                Spacer()
+                Text(currentRange?.label ?? "")
+                    .font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+                    .multilineTextAlignment(.center)
+                Spacer()
+                Button {
+                    shift(by: 1)
+                } label: {
+                    Image(systemName: "chevron.right").frame(width: AppTheme.minTouch, height: AppTheme.minTouch)
+                }
+                .disabled(!canGoNext)
+                .accessibilityLabel("Kỳ sau")
+            }
+        }
+    }
+
+    private func shift(by steps: Int) {
+        guard let range = currentRange, let shop = store.currentShop else { return }
+        let shifted = RevenueAnalytics.shiftedRange(range, by: steps, timezoneId: shop.timezone)
+        anchor = shifted.start
+        load()
+    }
+
+    private func kpiCard(_ summary: RevenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.space8) {
+            Text("Doanh thu \(summary.range.label)").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            MoneyText(vnd: summary.revenueVnd, font: .moneyTotal())
+            RevenueDeltaText(summary: summary)
+            HStack(spacing: AppTheme.space16) {
+                Label("\(summary.paidOrderCount) đơn đã thanh toán", systemImage: "checkmark.circle.fill")
+                Label("TB \(Money.format(summary.averageOrderVnd))/đơn", systemImage: "divide.circle")
+            }
+            .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            Text("Doanh thu chỉ tính đơn đã thanh toán. App không lưu giá vốn nên không tính lợi nhuận.")
+                .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func trendCard(_ summary: RevenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.space12) {
+            Text("Xu hướng").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+            if summary.paidOrderCount == 0 {
+                Text("Chưa có đơn đã thanh toán trong kỳ này.").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            } else {
+                RevenueTrendChart(buckets: summary.trend)
+                    .frame(height: 200)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func topProductsCard(_ summary: RevenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.space12) {
+            Text("Sản phẩm bán chạy").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+            if summary.topProducts.isEmpty {
+                Text("Chưa có sản phẩm nào bán trong kỳ này.").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            } else {
+                ForEach(Array(summary.topProducts.enumerated()), id: \.offset) { _, rank in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(rank.name).font(.subheadline.weight(.medium))
+                                .foregroundStyle(AppTheme.palette.textPrimary)
+                            Text("\(rank.quantity) món").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        Spacer()
+                        MoneyText(vnd: rank.revenueVnd, font: .money(.headline))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func paymentCard(_ summary: RevenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.space12) {
+            Text("Phương thức thanh toán").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+            if summary.byPaymentMethod.isEmpty {
+                Text("Chưa có đơn đã thanh toán trong kỳ này.").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            } else {
+                ForEach(summary.byPaymentMethod, id: \.method) { rank in
+                    HStack {
+                        Text(rank.method.displayName).font(.subheadline)
+                        Spacer()
+                        Text("\(rank.orderCount) đơn").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                        if summary.revenueVnd > 0 {
+                            Text(RevenueDeltaText.formatPercent(Double(rank.revenueVnd) / Double(summary.revenueVnd) * 100))
+                                .font(.caption.weight(.semibold)).foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        MoneyText(vnd: rank.revenueVnd, font: .money(.headline))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func counterCard(_ summary: RevenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.space12) {
+            HStack {
+                Text("Doanh thu theo quầy").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+                if !store.isPro {
+                    StatusBadge(text: "Pro", systemImage: "crown.fill", color: AppTheme.palette.accentOrange)
+                }
+            }
+            if store.isPro {
+                if summary.byCounter.isEmpty {
+                    Text("Chưa có đơn nào trong kỳ này.").font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                } else {
+                    ForEach(summary.byCounter, id: \.counterCode) { rank in
+                        HStack {
+                            Text("Quầy \(rank.counterCode)").font(.subheadline)
+                            Spacer()
+                            Text("\(rank.orderCount) đơn").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                            MoneyText(vnd: rank.revenueVnd, font: .money(.headline))
+                        }
+                    }
+                }
+            } else {
+                Text("Gói Pro cho phép xem doanh thu tách theo từng quầy. Doanh thu tổng ở trên vẫn dùng miễn phí.")
+                    .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+                NavigationLink {
+                    ProView()
+                } label: {
+                    Label("Xem gói Pro", systemImage: "crown.fill").font(.subheadline.weight(.semibold))
+                }
+                .frame(minHeight: AppTheme.minTouch)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+    }
+
+    private func cancelledCard(_ summary: RevenueSummary) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.space8) {
+            Text("Đơn hủy").font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
+            Label("\(summary.cancelledCount) đơn hủy trong kỳ (không tính vào doanh thu)", systemImage: "xmark.circle")
+                .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
     }
 
     private func load() {
-        guard let shop = store.currentShop else { return }
-        revenue = try? store.repo.dayRevenue(shopId: shop.id, businessDate: businessDate)
-        byDevice = (try? store.repo.revenueByDevice(shopId: shop.id, businessDate: businessDate)) ?? []
-        let devices = (try? store.repo.devices(shopId: shop.id)) ?? []
-        deviceNames = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, "Quầy \($0.counterCode) — \($0.displayName)") })
+        summary = store.revenueSummary(period: period, anchor: anchor)
     }
 }
 
