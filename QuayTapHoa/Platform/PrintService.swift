@@ -398,7 +398,16 @@ enum ESCPOSDriver {
         return Double(gray) < threshold
     }
 
-    /// Mã hóa raster bitmap đơn sắc: GS v 0.
+    /// Số dòng tối đa mỗi khối GS v 0. Chia khối để mọi decoder (kể cả loại
+    /// bỏ qua yH hoặc giới hạn chiều cao/buffer mỗi lệnh) đọc đúng từng khối:
+    /// khối tối đa 255 dòng luôn có yH = 0 và payload nhỏ.
+    static let rasterBandRows = 255
+
+    /// Mã hóa raster bitmap đơn sắc: GS v 0 theo khối.
+    /// Trước các khối: GS P đặt đơn vị chuyển động 203dpi, GS L lề trái 0 và
+    /// GS W đặt vùng in đúng bằng chiều rộng ảnh theo dot — decoder nào tôn
+    /// trọng vùng in sẽ không bọc dòng theo khổ giấy giả định (nguyên nhân
+    /// xé dòng/lệch cột/cắt mép khi khổ giấy profile lệch khổ giấy máy in).
     static func rasterData(image: UIImage) -> Data {
         guard let cg = image.cgImage else { return Data() }
         let width = cg.width
@@ -414,28 +423,64 @@ enum ESCPOSDriver {
             return true
         }
         guard drew else { return Data() }
+        #if DEBUG
+        exportDebugReceiptImage(image, width: width, height: height, bytesPerRow: bytesPerRow)
+        #endif
         var out = Data()
         out.append(contentsOf: initialize)
-        // GS v 0 m xL xH yL yH
-        out.append(contentsOf: [0x1D, 0x76, 0x30, 0x00,
-                                UInt8(bytesPerRow & 0xFF), UInt8((bytesPerRow >> 8) & 0xFF),
-                                UInt8(height & 0xFF), UInt8((height >> 8) & 0xFF)])
-        for y in 0..<height {
-            for byteIndex in 0..<bytesPerRow {
-                var byte: UInt8 = 0
-                for bit in 0..<8 {
-                    let x = byteIndex * 8 + bit
-                    if x < width, isBlackDot(gray: pixels[y * width + x], x: x, y: y) {
-                        byte |= UInt8(0x80 >> bit)
+        out.append(contentsOf: [0x1D, 0x50, 203, 203]) // GS P: đơn vị chuyển động 203dpi
+        out.append(contentsOf: [0x1D, 0x4C, 0x00, 0x00]) // GS L: lề trái 0
+        out.append(contentsOf: [0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)]) // GS W: vùng in = rộng ảnh (dot)
+        var y = 0
+        while y < height {
+            let rows = min(rasterBandRows, height - y)
+            // GS v 0 m xL xH yL yH
+            out.append(contentsOf: [0x1D, 0x76, 0x30, 0x00,
+                                    UInt8(bytesPerRow & 0xFF), UInt8((bytesPerRow >> 8) & 0xFF),
+                                    UInt8(rows & 0xFF), UInt8((rows >> 8) & 0xFF)])
+            for row in y..<(y + rows) {
+                for byteIndex in 0..<bytesPerRow {
+                    var byte: UInt8 = 0
+                    for bit in 0..<8 {
+                        let x = byteIndex * 8 + bit
+                        if x < width, isBlackDot(gray: pixels[row * width + x], x: x, y: row) {
+                            byte |= UInt8(0x80 >> bit)
+                        }
                     }
+                    out.append(byte)
                 }
-                out.append(byte)
             }
+            y += rows
         }
         out.append(contentsOf: feedLines)
         out.append(contentsOf: cutPaper)
         return out
     }
+
+    #if DEBUG
+    /// Xuất ảnh phiếu trước khi mã hóa ESC/POS (chỉ bản Debug) để đối chiếu
+    /// ảnh nguồn với bản in: Documents/DebugReceipts/receipt-<ms>.png, giữ 20 file mới nhất.
+    private static func exportDebugReceiptImage(_ image: UIImage, width: Int, height: Int, bytesPerRow: Int) {
+        let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "ReceiptDebug")
+        let blocks = (height + rasterBandRows - 1) / rasterBandRows
+        log.info("Ảnh phiếu trước mã hóa: \(width) dot, \(bytesPerRow) byte/dòng, cao \(height) dot, \(blocks) khối GS v 0")
+        guard let png = image.pngData(),
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let dir = documents.appendingPathComponent("DebugReceipts", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("receipt-\(TimeUtil.nowMs()).png")
+        do {
+            try png.write(to: file, options: .atomic)
+            log.info("Đã xuất ảnh phiếu Debug: \(file.lastPathComponent, privacy: .public)")
+            let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "png" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }) ?? []
+            for old in files.dropLast(20) { try? FileManager.default.removeItem(at: old) }
+        } catch {
+            log.error("Xuất ảnh phiếu Debug thất bại: \(String(describing: error), privacy: .public)")
+        }
+    }
+    #endif
 
     /// Văn bản thuần cho máy in hỗ trợ codepage tiếng Việt (native). Mặc định app dùng bitmap.
     static func textData(lines: [String]) -> Data {
@@ -511,10 +556,37 @@ enum ESCPOSDriver {
                                           barcodeSnapshot: "000003", unitPriceVnd: 15_000, quantity: 1, lineTotalVnd: 15_000),
                               ], isPaymentSlip: false)
         if profile.encodingFallback == "bitmap" {
-            let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: profile.paperWidthMm)
-            return rasterData(image: fitRulerImage(base: image, paperWidthMm: profile.paperWidthMm))
+            return rasterData(image: testImage(shopName: shopName, profile: profile))
         }
         return printData(receipt: receipt, profile: profile)
+    }
+
+    /// Ảnh phiếu in thử (đã kèm thước căn mép) — nguồn của testData ở chế độ bitmap;
+    /// bản Debug dùng để chia sẻ ảnh trước mã hóa đối chiếu với bản in.
+    static func testImage(shopName: String, profile: PrinterProfile) -> UIImage {
+        let now = TimeUtil.nowMs()
+        let businessDate = TimeUtil.businessDate(timezoneId: "Asia/Ho_Chi_Minh")
+        let order = Order(shopId: profile.shopId, deviceId: "printer-test", receiptNumber: 1,
+                          orderCode: OrderCode.make(businessDate: businessDate, counterCode: "Q01", dailySequence: 1),
+                          counterCode: "Q01", dailySequence: 1,
+                          subtotalVnd: 57_500, discountVnd: 2_500, totalVnd: 55_000,
+                          paymentMethod: .vietqr, customerName: "Khách in thử",
+                          paymentReference: "IN-THU-MAY-IN", vietQrPayload: "QUAYTAPHOA-TEST-PRINT",
+                          paymentBankName: "Máy in thử", paymentAccountName: "QUAY TAP HOA",
+                          paymentAccountLast4: "0000",
+                          checkoutAttemptId: "printer-test", createdAtUtc: now, businessDate: businessDate)
+        let receipt = Receipt(shopName: shopName, shopTimezone: "Asia/Ho_Chi_Minh",
+                              counterName: "Quầy Q01 (máy này)", order: order,
+                              lines: [
+                                OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Mì Hảo Hảo",
+                                          barcodeSnapshot: "000001", unitPriceVnd: 4_500, quantity: 5, lineTotalVnd: 22_500),
+                                OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Coca-Cola",
+                                          barcodeSnapshot: "000002", unitPriceVnd: 10_000, quantity: 2, lineTotalVnd: 20_000),
+                                OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Oreo",
+                                          barcodeSnapshot: "000003", unitPriceVnd: 15_000, quantity: 1, lineTotalVnd: 15_000),
+                              ], isPaymentSlip: false)
+        let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: profile.paperWidthMm)
+        return fitRulerImage(base: image, paperWidthMm: profile.paperWidthMm)
     }
 
     /// Dải thước căn mép ở đầu phiếu in thử: hai vạch hai đầu trùng mép nội dung.
