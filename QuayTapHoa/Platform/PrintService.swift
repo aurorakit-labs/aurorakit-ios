@@ -201,7 +201,10 @@ enum ReceiptLayout {
             let fontSize = metrics.width / 6.2
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: fontSize, weight: .heavy),
-                .foregroundColor: UIColor(white: 0.74, alpha: 1),
+                // 0.62 cho mật độ điểm Bayer ~37%: đủ rõ trên giấy nhiệt đen trắng
+                // (0.74 chỉ ~25% điểm, trên giả lập trông như mất watermark),
+                // vẫn nhẹ hơn chữ đen nên không che số tiền/mã đơn/QR.
+                .foregroundColor: UIColor(white: 0.62, alpha: 1),
             ]
             let textSize = (watermark as NSString).size(withAttributes: attrs)
             (watermark as NSString).draw(at: CGPoint(x: -textSize.width / 2, y: -textSize.height / 2),
@@ -398,10 +401,11 @@ enum ESCPOSDriver {
         return Double(gray) < threshold
     }
 
-    /// Số dòng tối đa mỗi khối GS v 0. Chia khối để mọi decoder (kể cả loại
-    /// bỏ qua yH hoặc giới hạn chiều cao/buffer mỗi lệnh) đọc đúng từng khối:
-    /// khối tối đa 255 dòng luôn có yH = 0 và payload nhỏ.
-    static let rasterBandRows = 255
+    /// Số dòng tối đa mỗi khối GS v 0. 128 dòng nằm dưới giới hạn chiều cao khối của
+    /// nhiều bộ giải mã/máy in (một số máy cắt khối cao hơn 128–255 dòng, phần byte
+    /// thừa bị hiểu thành lệnh/chữ → ký tự rác cuối phiếu). yH luôn 0 nên bộ giải mã
+    /// bỏ qua yH vẫn đọc đúng từng khối.
+    static let rasterBandRows = 128
 
     /// Mã hóa raster bitmap đơn sắc: GS v 0 theo khối.
     /// Trước các khối: GS P đặt đơn vị chuyển động 203dpi, GS L lề trái 0 và
@@ -1118,17 +1122,30 @@ final class LANPrinterTransport {
                 case .ready:
                     self.log.info("Đã kết nối \(trimmedHost, privacy: .public):\(port), bắt đầu gửi dữ liệu in")
                     sendStarted = true
-                    connection.send(content: data, completion: .contentProcessed { error in
-                        if error != nil {
-                            finish(.failure(.writeFailed))
-                        } else {
-                            // Máy in LAN thường không ACK từng byte; gửi xong + đóng êm được coi là sent.
+                    // Gửi theo từng khối 16KB, chờ hệ thống nhận xong từng khối rồi mới gửi tiếp.
+                    // Gửi một lần toàn bộ phiếu rồi cancel() ngay có thể làm mất phần cuối
+                    // (khối ảnh dở dang → máy in/giả lập in ký tự rác ở cuối phiếu).
+                    let chunkSize = 16_384
+                    func sendChunk(offset: Int) {
+                        guard !finished else { return }
+                        if offset >= data.count {
+                            // Chờ thêm để byte cuối kịp tới máy in trước khi đóng kết nối.
                             Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 250_000_000)
+                                try? await Task.sleep(nanoseconds: 600_000_000)
                                 finish(.success(()))
                             }
+                            return
                         }
-                    })
+                        let end = min(offset + chunkSize, data.count)
+                        connection.send(content: data.subdata(in: offset..<end), completion: .contentProcessed { error in
+                            if error != nil {
+                                finish(.failure(.writeFailed))
+                            } else {
+                                sendChunk(offset: end)
+                            }
+                        })
+                    }
+                    sendChunk(offset: 0)
                 case .failed(let error):
                     self.log.error("Kết nối \(trimmedHost, privacy: .public):\(port) thất bại (đã gửi byte: \(sendStarted)): \(String(describing: error), privacy: .public)")
                     finish(.failure(.connectionFailed))
