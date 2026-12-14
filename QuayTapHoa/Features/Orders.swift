@@ -313,7 +313,7 @@ struct RevenueTrendChart: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: .stride(by: labelStep)) { value in
+            AxisMarks(values: Array(stride(from: 0, to: buckets.count, by: labelStep)).map { Double($0) }) { value in
                 AxisValueLabel {
                     if let raw = value.as(Double.self) {
                         let index = Int(raw.rounded())

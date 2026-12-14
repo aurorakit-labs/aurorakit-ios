@@ -228,7 +228,10 @@ struct ProductListView: View {
         }
         // Một .alert duy nhất theo enum: hai .alert trên cùng view khiến hộp thoại
         // thứ hai có thể không hiện (cùng lớp lỗi với .sheet ở PaymentAccountView).
-        .alert(productListAlertTitle, item: productListAlertBinding) { alert in
+        .alert(productListAlertTitle, isPresented: Binding(
+            get: { productListAlertBinding.wrappedValue != nil },
+            set: { if !$0 { productListAlertBinding.wrappedValue = nil } }
+        ), presenting: productListAlertBinding.wrappedValue) { alert in
             switch alert {
             case .scannerDenied:
                 Button("Đã hiểu", role: .cancel) {}
