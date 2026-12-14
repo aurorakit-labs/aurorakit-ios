@@ -13,6 +13,18 @@ final class VietQRPaymentAccountUITests: XCTestCase {
         element.tap()
     }
 
+    /// Cuộn form tới khi phần tử xuất hiện và chạm được (hàng dưới màn hình/bàn phím
+    /// trong Form chưa được dựng cho tới khi cuộn tới).
+    private func scrollTap(_ app: XCUIApplication, _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        var swipes = 0
+        while !(element.exists && element.isHittable) && swipes < 8 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 5), "Không thấy phần tử sau khi cuộn: \(element)", file: file, line: line)
+        element.tap()
+    }
+
     private func createShopIfNeeded(_ app: XCUIApplication) {
         let createButton = app.buttons["Tạo cửa hàng"].firstMatch
         guard createButton.waitForExistence(timeout: 5) else { return }
@@ -53,10 +65,15 @@ final class VietQRPaymentAccountUITests: XCTestCase {
         nameField.typeText(accountName)
         if makeActive {
             let toggle = app.switches["makeActiveToggle"]
+            var swipes = 0
+            while !(toggle.exists && toggle.isHittable) && swipes < 8 {
+                app.swipeUp()
+                swipes += 1
+            }
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
             if (toggle.value as? String) != "1" { toggle.tap() }
         }
-        waitTap(app.buttons["savePaymentAccountButton"])
+        scrollTap(app, app.buttons["savePaymentAccountButton"])
     }
 
     func testAddPaymentAccountOpensFormSavesAndSwitchesActive() throws {
