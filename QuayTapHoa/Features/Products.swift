@@ -8,12 +8,27 @@ struct ProductListView: View {
     var onStartSelling: () -> Void
     @State private var searchText = ""
     @State private var showHidden = false
-    @State private var showAddProduct = false
     @State private var searchTask: Task<Void, Never>?
-    @State private var showCatalogScanner = false
     @State private var scannerDenied = false
-    @State private var catalogScanTarget: CatalogScanTarget?
-    @State private var showBulkImport = false
+    // Một sheet duy nhất theo enum: nhiều modifier .sheet trên cùng một view
+    // khiến sheet sau không trình bày được (xem PaymentAccountView).
+    @State private var activeSheet: ProductListSheet?
+
+    enum ProductListSheet: Identifiable {
+        case add
+        case bulkImport
+        case catalogScanner
+        case scanTarget(CatalogScanTarget)
+
+        var id: String {
+            switch self {
+            case .add: return "add"
+            case .bulkImport: return "bulkImport"
+            case .catalogScanner: return "catalogScanner"
+            case .scanTarget(let target): return "scanTarget-\(target.id)"
+            }
+        }
+    }
 
     /// Kết quả quét mã ở màn Sản phẩm: đã có trong kho → mở sửa; chưa có → mở thêm mới với mã điền sẵn.
     enum CatalogScanTarget: Identifiable {
@@ -46,7 +61,7 @@ struct ProductListView: View {
                     onStartSelling()
                 } else {
                     scannerDenied = false
-                    showCatalogScanner = true
+                    activeSheet = .catalogScanner
                 }
             } label: {
                 Image(systemName: "barcode.viewfinder")
@@ -59,7 +74,7 @@ struct ProductListView: View {
             .accessibilityLabel(store.isStaff ? "Quét mã để bán hàng" : "Quét mã vạch để thêm hoặc sửa sản phẩm")
             if !store.isStaff {
                 Button {
-                    showBulkImport = true
+                    activeSheet = .bulkImport
                 } label: {
                     Image(systemName: "square.and.arrow.down.on.square")
                         .font(.title3)
@@ -70,7 +85,7 @@ struct ProductListView: View {
                 }
                 .accessibilityLabel("Nhập sản phẩm theo lô bằng file mẫu")
                 Button {
-                    showAddProduct = true
+                    activeSheet = .add
                 } label: {
                     Label("Thêm", systemImage: "plus")
                         .font(.headline)
@@ -160,24 +175,33 @@ struct ProductListView: View {
                 .accessibilityLabel("Bộ lọc sản phẩm")
             }
         }
-        .sheet(isPresented: $showAddProduct) {
-            NavigationStack { ProductEditView(existing: nil) }
-        }
-        .sheet(isPresented: $showBulkImport) {
-            NavigationStack { BulkImportView() }
-        }
-        .sheet(isPresented: $showCatalogScanner) {
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .add:
+                NavigationStack { ProductEditView(existing: nil) }
+            case .bulkImport:
+                NavigationStack { BulkImportView() }
+            case .scanTarget(let target):
+                NavigationStack {
+                    switch target {
+                    case .edit(let item):
+                        ProductEditView(existing: item)
+                    case .add(let barcode):
+                        ProductEditView(existing: nil, initialBarcode: barcode)
+                    }
+                }
+            case .catalogScanner:
             NavigationStack {
                 ZStack {
                     BarcodeScannerView(
                         onCode: { code in
                             UINotificationFeedbackGenerator().notificationOccurred(.success)
-                            showCatalogScanner = false
+                            activeSheet = nil
                             handleCatalogScan(code)
                         },
                         onPermissionDenied: {
                             scannerDenied = true
-                            showCatalogScanner = false
+                            activeSheet = nil
                         }
                     )
                     VStack {
@@ -196,48 +220,75 @@ struct ProductListView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Đóng") { showCatalogScanner = false }
+                        Button("Đóng") { activeSheet = nil }
                     }
                 }
             }
+            }
         }
-        .sheet(item: $catalogScanTarget) { target in
-            NavigationStack {
-                switch target {
-                case .edit(let item):
-                    ProductEditView(existing: item)
-                case .add(let barcode):
-                    ProductEditView(existing: nil, initialBarcode: barcode)
+        // Một .alert duy nhất theo enum: hai .alert trên cùng view khiến hộp thoại
+        // thứ hai có thể không hiện (cùng lớp lỗi với .sheet ở PaymentAccountView).
+        .alert(productListAlertTitle, isPresented: Binding(
+            get: { productListAlertBinding.wrappedValue != nil },
+            set: { if !$0 { productListAlertBinding.wrappedValue = nil } }
+        ), presenting: productListAlertBinding.wrappedValue) { alert in
+            switch alert {
+            case .scannerDenied:
+                Button("Đã hiểu", role: .cancel) {}
+            case .pricePrompt:
+                Button("Giữ giá trong giỏ") { store.resolvePricePrompt(applyNewPrice: false) }
+                Button("Dùng giá mới") { store.resolvePricePrompt(applyNewPrice: true) }
+            }
+        } message: { alert in
+            switch alert {
+            case .scannerDenied:
+                Text("Hãy cấp quyền camera trong Cài đặt, hoặc bấm Thêm để nhập mã vạch bằng tay.")
+            case .pricePrompt:
+                if let prompt = store.pricePrompt {
+                    Text("\(prompt.product.name) đang có giá \(Money.format(prompt.line.unitPriceVndSnapshot)) trong giỏ, giá danh mục là \(Money.format(prompt.product.priceVnd)). Áp dụng giá mới?")
                 }
             }
         }
-        .alert("Chưa có quyền camera", isPresented: $scannerDenied) {
-            Button("Đã hiểu", role: .cancel) {}
-        } message: {
-            Text("Hãy cấp quyền camera trong Cài đặt, hoặc bấm Thêm để nhập mã vạch bằng tay.")
-        }
         .onAppear { store.reloadProducts(search: searchText, includeHidden: showHidden) }
-        .alert("Giá đã thay đổi", isPresented: Binding(
-            get: { store.pricePrompt != nil },
-            set: { if !$0 { store.resolvePricePrompt(applyNewPrice: false) } }
-        )) {
-            Button("Giữ giá trong giỏ") { store.resolvePricePrompt(applyNewPrice: false) }
-            Button("Dùng giá mới") { store.resolvePricePrompt(applyNewPrice: true) }
-        } message: {
-            if let prompt = store.pricePrompt {
-                Text("\(prompt.product.name) đang có giá \(Money.format(prompt.line.unitPriceVndSnapshot)) trong giỏ, giá danh mục là \(Money.format(prompt.product.priceVnd)). Áp dụng giá mới?")
-            }
-        }
+    }
+
+    private enum ProductListAlert: Identifiable {
+        case scannerDenied
+        case pricePrompt
+        var id: String { self == .scannerDenied ? "scannerDenied" : "pricePrompt" }
+    }
+
+    private var productListAlertTitle: String {
+        store.pricePrompt != nil ? "Giá đã thay đổi" : "Chưa có quyền camera"
+    }
+
+    private var productListAlertBinding: Binding<ProductListAlert?> {
+        Binding(
+            get: {
+                if store.pricePrompt != nil { return .pricePrompt }
+                return scannerDenied ? .scannerDenied : nil
+            },
+            set: { newValue in
+                if newValue == nil {
+                    if store.pricePrompt != nil { store.resolvePricePrompt(applyNewPrice: false) }
+                    scannerDenied = false
+                }
+            })
     }
 
     /// Quét ở màn Sản phẩm là quét vào kho: mã đã có → mở sửa, mã mới → mở thêm với mã điền sẵn.
     /// Khác với quét ở luồng bán hàng (thêm vào giỏ).
     private func handleCatalogScan(_ code: String) {
         guard let shop = store.currentShop else { return }
+        let target: CatalogScanTarget
         if let existing = try? store.repo.lookupBarcode(shopId: shop.id, code: code) {
-            catalogScanTarget = .edit(existing)
+            target = .edit(existing)
         } else {
-            catalogScanTarget = .add(barcode: code)
+            target = .add(barcode: code)
+        }
+        // Chờ sheet quét đóng xong mới trình bày sheet đích (cùng một modifier sheet).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            activeSheet = .scanTarget(target)
         }
     }
 }
@@ -257,8 +308,13 @@ struct ProductEditView: View {
     @State private var nameError: String?
     @State private var priceError: String?
     @State private var barcodeError: String?
-    @State private var showLabel = false
-    @State private var showBarcodeScanner = false
+    @State private var activeSheet: ProductEditSheet?
+
+    private enum ProductEditSheet: Identifiable {
+        case label
+        case barcodeScanner
+        var id: String { self == .label ? "label" : "barcodeScanner" }
+    }
     @State private var scannerDenied = false
 
     var body: some View {
@@ -281,7 +337,7 @@ struct ProductEditView: View {
                         .accessibilityLabel("Mã vạch")
                     Button {
                         scannerDenied = false
-                        showBarcodeScanner = true
+                        activeSheet = .barcodeScanner
                     } label: {
                         Label("Quét mã", systemImage: "barcode.viewfinder")
                             .font(.subheadline.weight(.semibold))
@@ -307,7 +363,7 @@ struct ProductEditView: View {
                 }
                 Section {
                     Button {
-                        showLabel = true
+                        activeSheet = .label
                     } label: {
                         Label("Tạo tem mã vạch", systemImage: "barcode")
                     }
@@ -337,12 +393,13 @@ struct ProductEditView: View {
                 barcode = initialBarcode
             }
         }
-        .sheet(isPresented: $showLabel) {
-            if let existing {
-                NavigationStack { LabelView(item: existing) }
-            }
-        }
-        .sheet(isPresented: $showBarcodeScanner) {
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .label:
+                if let existing {
+                    NavigationStack { LabelView(item: existing) }
+                }
+            case .barcodeScanner:
             NavigationStack {
                 ZStack {
                     BarcodeScannerView(
@@ -350,11 +407,11 @@ struct ProductEditView: View {
                             barcode = code
                             barcodeError = nil
                             UINotificationFeedbackGenerator().notificationOccurred(.success)
-                            showBarcodeScanner = false
+                            activeSheet = nil
                         },
                         onPermissionDenied: {
                             scannerDenied = true
-                            showBarcodeScanner = false
+                            activeSheet = nil
                         }
                     )
                     VStack {
@@ -372,9 +429,10 @@ struct ProductEditView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Đóng") { showBarcodeScanner = false }
+                        Button("Đóng") { activeSheet = nil }
                     }
                 }
+            }
             }
         }
     }

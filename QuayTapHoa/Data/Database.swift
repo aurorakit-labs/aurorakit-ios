@@ -296,6 +296,12 @@ public struct AppDatabase {
             try db.rename(table: "payment_account_new", to: "payment_account")
             try db.create(index: "payment_account_shop", on: "payment_account", columns: ["shopId"])
         }
+        migrator.registerMigration("v6") { db in
+            // Widget so sánh doanh thu hôm nay với cùng thời điểm hôm qua thay vì trọn ngày hôm qua.
+            try db.alter(table: "widget_snapshot") { t in
+                t.add(column: "yesterdaySameTimeRevenueVnd", .integer).notNull().defaults(to: 0)
+            }
+        }
         return migrator
     }
 }
@@ -648,6 +654,7 @@ struct WidgetSnapshotRecord: Codable, FetchableRecord, PersistableRecord {
     var dailyOrderCountsJson: String?
     var topProductName: String?
     var topProductQuantity: Int64 = 0
+    var yesterdaySameTimeRevenueVnd: Int64 = 0
     init(_ s: WidgetSnapshot) {
         shopId = s.shopId; shopName = s.shopName; businessDate = s.businessDate
         revenueVnd = s.revenueVnd; orderCount = s.orderCount; updatedAtUtc = s.updatedAtUtc
@@ -655,13 +662,15 @@ struct WidgetSnapshotRecord: Codable, FetchableRecord, PersistableRecord {
         dailyOrderCountsJson = Self.encode(s.dailyOrderCounts)
         topProductName = s.topProductName
         topProductQuantity = s.topProductQuantity
+        yesterdaySameTimeRevenueVnd = s.yesterdaySameTimeRevenueVnd
     }
     var domain: WidgetSnapshot {
         WidgetSnapshot(shopId: shopId, shopName: shopName, businessDate: businessDate,
                        revenueVnd: revenueVnd, orderCount: orderCount, updatedAtUtc: updatedAtUtc,
                        dailyRevenues: Self.decode(dailyRevenuesJson),
                        dailyOrderCounts: Self.decode(dailyOrderCountsJson),
-                       topProductName: topProductName, topProductQuantity: topProductQuantity)
+                       topProductName: topProductName, topProductQuantity: topProductQuantity,
+                       yesterdaySameTimeRevenueVnd: yesterdaySameTimeRevenueVnd)
     }
 
     private static func encode(_ values: [Int64]) -> String? {

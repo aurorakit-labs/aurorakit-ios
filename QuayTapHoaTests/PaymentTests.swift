@@ -180,7 +180,7 @@ final class PaymentTests: XCTestCase {
         return blocks
     }
 
-    /// Encoder GS v 0: header khớp payload, chia khối <= 255 dòng, có GS P/GS L/GS W,
+    /// Encoder GS v 0: header khớp payload, chia khối <= 128 dòng, có GS P/GS L/GS W,
     /// và giải mã ngược ra đúng từng điểm ảnh nguồn (không xé dòng/lệch cột/cắt mép).
     func testRasterEncoderHeaderBandingAndRoundTrip() {
         for (width, expectedBytesPerRow) in [(384, 48), (576, 72)] {
@@ -198,7 +198,7 @@ final class PaymentTests: XCTestCase {
             XCTAssertTrue(contains([0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)]), "Thiếu GS W ở khổ \(width)")
 
             let blocks = decodeRasterBlocks(data)
-            XCTAssertEqual(blocks.count, 3, "600 dòng phải chia 3 khối ở khổ \(width)")
+            XCTAssertEqual(blocks.count, 5, "600 dòng phải chia 5 khối 128 dòng ở khổ \(width)")
             XCTAssertEqual(blocks.reduce(0) { $0 + $1.rows }, height)
             for block in blocks {
                 XCTAssertEqual(block.bytesPerRow, expectedBytesPerRow)
@@ -229,6 +229,135 @@ final class PaymentTests: XCTestCase {
             XCTAssertTrue(isBlack(x: 100, y: height / 2), "Vạch ngang giữa ảnh mất ở khổ \(width)")
             XCTAssertTrue(isBlack(x: 100, y: height / 2 + 2), "Vạch ngang giữa ảnh mất ở khổ \(width)")
             XCTAssertFalse(isBlack(x: 100, y: height / 2 + 10), "Vạch ngang bị xé xuống ở khổ \(width)")
+        }
+    }
+
+    /// Đơn mẫu tiếng Việt đủ dấu, tên hàng dài, số tiền lớn — dùng cho các test in.
+    private func sampleReceipt() -> Receipt {
+        let order = Order(shopId: "shop-1", deviceId: "dev-1", receiptNumber: 7,
+                          subtotalVnd: 1_234_500, discountVnd: 0, totalVnd: 1_234_500,
+                          paymentMethod: .cash, cashReceivedVnd: 1_300_000, changeVnd: 65_500,
+                          customerName: "Đặng Văn Đức",
+                          checkoutAttemptId: "attempt-7", businessDate: "2026-12-14")
+        let lines = [
+            OrderLine(orderId: order.id, productId: "p1",
+                      productNameSnapshot: "Nước mắm Phú Quốc đặc biệt chai 750ml",
+                      barcodeSnapshot: "8934567000011", unitPriceVnd: 85_000, quantity: 2, lineTotalVnd: 170_000),
+            OrderLine(orderId: order.id, productId: "p2",
+                      productNameSnapshot: "Đường cát trắng Biên Hòa gói 1kg",
+                      barcodeSnapshot: "8934567000028", unitPriceVnd: 24_500, quantity: 1, lineTotalVnd: 24_500),
+            OrderLine(orderId: order.id, productId: "p3",
+                      productNameSnapshot: "Cà phê sữa đá đóng chai",
+                      barcodeSnapshot: "8934567000035", unitPriceVnd: 260_000, quantity: 4, lineTotalVnd: 1_040_000),
+        ]
+        return Receipt(shopName: "Tạp hóa Minh Anh", shopTimezone: "Asia/Ho_Chi_Minh",
+                       order: order, lines: lines)
+    }
+
+    /// Luồng byte raster phải phân tích nghiêm ngặt được từ đầu tới cuối:
+    /// không byte thừa (ký tự rác), không lệnh mở ngăn kéo (ESC p),
+    /// mỗi khối GS v 0 <= 128 dòng và payload đúng x*y.
+    func testRasterStreamStrictParseAndNoDrawerCommand() {
+        for paperWidthMm: Int64 in [58, 80] {
+            let image = ReceiptTemplate.bitmap(receipt: sampleReceipt(), paperWidthMm: paperWidthMm)
+            let data = ESCPOSDriver.rasterData(image: image)
+            let bytes = [UInt8](data)
+            for i in 0..<(bytes.count - 1) {
+                XCTAssertFalse(bytes[i] == 0x1B && bytes[i + 1] == 0x70,
+                               "Stream chứa lệnh mở ngăn kéo ESC p ở khổ \(paperWidthMm)mm")
+            }
+            var i = 0
+            func expect(_ seq: [UInt8], _ what: String) {
+                XCTAssertEqual(Array(bytes[i..<min(bytes.count, i + seq.count)]), seq,
+                               "Thiếu \(what) tại offset \(i), khổ \(paperWidthMm)mm")
+                i += seq.count
+            }
+            expect([0x1B, 0x40], "ESC @")
+            expect([0x1D, 0x50, 203, 203], "GS P")
+            expect([0x1D, 0x4C, 0x00, 0x00], "GS L")
+            let width = paperWidthMm >= 80 ? 576 : 384
+            expect([0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)], "GS W")
+            var totalRows = 0
+            while i + 8 <= bytes.count, bytes[i] == 0x1D, bytes[i + 1] == 0x76, bytes[i + 2] == 0x30 {
+                let bpr = Int(bytes[i + 4]) | (Int(bytes[i + 5]) << 8)
+                let rows = Int(bytes[i + 6]) | (Int(bytes[i + 7]) << 8)
+                XCTAssertEqual(bpr, width / 8)
+                XCTAssertLessThanOrEqual(rows, ESCPOSDriver.rasterBandRows)
+                XCTAssertGreaterThan(rows, 0)
+                totalRows += rows
+                i += 8 + bpr * rows
+                XCTAssertLessThanOrEqual(i, bytes.count, "Payload khối vượt quá stream")
+            }
+            XCTAssertEqual(totalRows, Int(image.size.height), "Tổng dòng khối phải bằng chiều cao ảnh")
+            expect([0x1B, 0x64, 0x03], "ESC d 3")
+            expect([0x1D, 0x56, 0x42, 0x00], "GS V cắt giấy")
+            XCTAssertEqual(i, bytes.count, "Còn byte thừa sau lệnh cắt — nguồn ký tự rác cuối phiếu")
+        }
+    }
+
+    /// Watermark đơn đã thanh toán phải hiện rõ sau dither và không xóa mất chữ đen:
+    /// mọi điểm đen của bản không watermark vẫn đen ở bản có watermark,
+    /// đồng thời bản có watermark có thêm điểm đen của chữ chìm.
+    func testWatermarkVisibleAfterDitherAndTextIntact() {
+        let receipt = sampleReceipt()
+        let metrics = ReceiptLayoutMetrics(width: 384, padding: 20, titleSize: 23, headingSize: 21,
+                                           bodySize: 19, smallSize: 16, qrSize: 220)
+        let blocks = ReceiptLayout.blocks(receipt: receipt)
+        let height = ReceiptLayout.height(blocks: blocks, metrics: metrics)
+        func render(watermark: String?) -> [UInt8] {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let image = UIGraphicsImageRenderer(size: CGSize(width: 384, height: height), format: format).image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 384, height: height))
+                ReceiptLayout.draw(blocks: blocks, metrics: metrics, watermark: watermark)
+            }
+            let data = ESCPOSDriver.rasterData(image: image)
+            return decodeRasterBlocks(data).flatMap { $0.payload }
+        }
+        let plain = render(watermark: nil)
+        let marked = render(watermark: ReceiptLayout.watermarkText(receipt: receipt))
+        XCTAssertEqual(plain.count, marked.count)
+        var plainBlack = 0
+        var markedBlack = 0
+        var lostTextDots = 0
+        for idx in plain.indices {
+            plainBlack += plain[idx].nonzeroBitCount
+            markedBlack += marked[idx].nonzeroBitCount
+            lostTextDots += (plain[idx] & ~marked[idx]).nonzeroBitCount
+        }
+        XCTAssertEqual(lostTextDots, 0, "Watermark không được xóa điểm đen của chữ/số tiền")
+        XCTAssertGreaterThan(markedBlack, plainBlack + 500,
+                             "Watermark phải tạo đủ điểm đen nhìn thấy được trên giấy nhiệt")
+    }
+
+    /// Tiếng Việt có dấu phải tới được raster: phiếu có dấu khác rõ phiếu bỏ dấu,
+    /// và layout vừa vùng in ở cả K58 (384 dot) lẫn K80 (576 dot).
+    func testVietnameseDiacriticsReachRasterAndLayoutFitsBothWidths() {
+        let receipt = sampleReceipt()
+        for paperWidthMm: Int64 in [58, 80] {
+            let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: paperWidthMm)
+            XCTAssertEqual(Int(image.size.width), paperWidthMm >= 80 ? 576 : 384)
+            let payload = decodeRasterBlocks(ESCPOSDriver.rasterData(image: image)).flatMap { $0.payload }
+            XCTAssertFalse(payload.isEmpty)
+
+            // Cùng phiếu nhưng bỏ dấu toàn bộ tên hàng/khách: raster phải khác nhau rõ rệt.
+            var stripped = receipt
+            stripped.lines = receipt.lines.map { line in
+                var copy = line
+                copy.productNameSnapshot = line.productNameSnapshot
+                    .folding(options: .diacriticInsensitive, locale: Locale(identifier: "vi_VN"))
+                return copy
+            }
+            let strippedPayload = decodeRasterBlocks(
+                ESCPOSDriver.rasterData(image: ReceiptTemplate.bitmap(receipt: stripped, paperWidthMm: paperWidthMm))
+            ).flatMap { $0.payload }
+            var differingBytes = 0
+            for idx in 0..<min(payload.count, strippedPayload.count) where payload[idx] != strippedPayload[idx] {
+                differingBytes += 1
+            }
+            XCTAssertGreaterThan(differingBytes, 100,
+                                 "Raster phiếu có dấu phải khác phiếu bỏ dấu ở khổ \(paperWidthMm)mm")
         }
     }
 

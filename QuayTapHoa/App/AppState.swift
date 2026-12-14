@@ -445,6 +445,18 @@ final class AppStore {
         return (try? repo.pendingOutboxOrderIds(shopId: shop.id)) ?? []
     }
 
+    /// Tổng hợp doanh thu cho dashboard Trang chủ / màn Doanh thu (chỉ chủ quầy xem).
+    func revenueSummary(period: RevenuePeriod, anchor: Date) -> RevenueSummary? {
+        guard let shop = currentShop, !isStaff else { return nil }
+        let fetch = RevenueAnalytics.fetchBusinessDateRange(period: period, anchor: anchor, timezoneId: shop.timezone)
+        guard let orders = try? repo.ordersForAnalytics(shopId: shop.id,
+                                                        fromBusinessDate: fetch.from, toBusinessDate: fetch.to) else {
+            return nil
+        }
+        return RevenueAnalytics.summarize(orders: orders, shopId: shop.id, period: period,
+                                          anchor: anchor, timezoneId: shop.timezone)
+    }
+
     // MARK: - Ghép quầy (S15–S17)
 
     func startHosting() throws {

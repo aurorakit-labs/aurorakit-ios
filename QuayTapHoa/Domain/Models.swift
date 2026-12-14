@@ -548,11 +548,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// Sản phẩm bán chạy nhất hôm nay (theo số lượng).
     public var topProductName: String?
     public var topProductQuantity: Int64
+    /// Doanh thu hôm qua tính tới cùng thời điểm hiện tại (so sánh công bằng cho widget).
+    public var yesterdaySameTimeRevenueVnd: Int64
 
     public init(shopId: String, shopName: String, businessDate: String, revenueVnd: Int64,
                 orderCount: Int64, updatedAtUtc: Int64 = TimeUtil.nowMs(),
                 dailyRevenues: [Int64] = [], dailyOrderCounts: [Int64] = [],
-                topProductName: String? = nil, topProductQuantity: Int64 = 0) {
+                topProductName: String? = nil, topProductQuantity: Int64 = 0,
+                yesterdaySameTimeRevenueVnd: Int64 = 0) {
         self.shopId = shopId
         self.shopName = shopName
         self.businessDate = businessDate
@@ -563,11 +566,13 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.dailyOrderCounts = dailyOrderCounts
         self.topProductName = topProductName
         self.topProductQuantity = topProductQuantity
+        self.yesterdaySameTimeRevenueVnd = yesterdaySameTimeRevenueVnd
     }
 
     private enum CodingKeys: String, CodingKey {
         case shopId, shopName, businessDate, revenueVnd, orderCount, updatedAtUtc
         case dailyRevenues, dailyOrderCounts, topProductName, topProductQuantity
+        case yesterdaySameTimeRevenueVnd
     }
 
     /// Snapshot cũ (trước khi có biểu đồ) vẫn giải mã được: trường mới thiếu thì dùng mặc định.
@@ -583,6 +588,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         dailyOrderCounts = try container.decodeIfPresent([Int64].self, forKey: .dailyOrderCounts) ?? []
         topProductName = try container.decodeIfPresent(String.self, forKey: .topProductName)
         topProductQuantity = try container.decodeIfPresent(Int64.self, forKey: .topProductQuantity) ?? 0
+        yesterdaySameTimeRevenueVnd = try container.decodeIfPresent(Int64.self, forKey: .yesterdaySameTimeRevenueVnd) ?? 0
     }
 }
 

@@ -625,6 +625,27 @@ public struct StoreRepository {
         }
     }
 
+    /// Đơn kèm dòng cho dashboard doanh thu: một truy vấn đơn + một truy vấn dòng
+    /// (tránh N+1 của ordersForExport khi kỳ Năm quét hai năm dữ liệu).
+    /// Chỉ chủ quầy dùng (không lọc theo thiết bị).
+    public func ordersForAnalytics(shopId: String, fromBusinessDate: String, toBusinessDate: String) throws -> [OrderDetail] {
+        try queue.read { db in
+            let orders = try OrderRecord.fetchAll(db, sql: """
+                SELECT * FROM orders WHERE shopId = ?
+                AND businessDate >= ? AND businessDate <= ?
+                ORDER BY createdAtUtc ASC
+                """, arguments: [shopId, fromBusinessDate, toBusinessDate]).map(\.domain)
+            guard !orders.isEmpty else { return [] }
+            let lines = try OrderLineRecord.fetchAll(db, sql: """
+                SELECT l.* FROM order_line l JOIN orders o ON o.id = l.orderId
+                WHERE o.shopId = ? AND o.businessDate >= ? AND o.businessDate <= ?
+                ORDER BY l.id
+                """, arguments: [shopId, fromBusinessDate, toBusinessDate]).map(\.domain)
+            let linesByOrder = Dictionary(grouping: lines, by: \.orderId)
+            return orders.map { OrderDetail(order: $0, lines: linesByOrder[$0.id] ?? []) }
+        }
+    }
+
     public func pendingOutboxOrderIds(shopId: String) throws -> Set<String> {
         try queue.read { db in
             let rows = try OutboxRecord.fetchAll(db, sql: "SELECT * FROM outbox WHERE shopId = ? AND ackedAtUtc IS NULL",
@@ -742,10 +763,22 @@ public struct StoreRepository {
             topProductQuantity = row["qty"]
         }
 
+        // Doanh thu hôm qua tới cùng thời điểm hiện tại: so sánh công bằng cho widget
+        // (không so nửa ngày hôm nay với trọn ngày hôm qua).
+        let yesterdaySameTimeMs = Int64((calendar.date(byAdding: .day, value: -1, to: Date()) ?? Date())
+            .timeIntervalSince1970 * 1000)
+        let yesterdaySameTimeRevenue = try Int64.fetchOne(db, sql: """
+            SELECT COALESCE(SUM(totalVnd), 0) FROM orders
+            WHERE shopId = ? AND status = 'paid' AND createdAtUtc >= ? AND createdAtUtc < ?
+            """, arguments: [shop.id,
+                             Int64(calendar.startOfDay(for: calendar.date(byAdding: .day, value: -1, to: Date()) ?? Date()).timeIntervalSince1970 * 1000),
+                             yesterdaySameTimeMs]) ?? 0
+
         let snapshot = WidgetSnapshot(shopId: shop.id, shopName: shop.name, businessDate: today,
                                       revenueVnd: revenue, orderCount: count,
                                       dailyRevenues: dailyRevenues, dailyOrderCounts: dailyOrderCounts,
-                                      topProductName: topProductName, topProductQuantity: topProductQuantity)
+                                      topProductName: topProductName, topProductQuantity: topProductQuantity,
+                                      yesterdaySameTimeRevenueVnd: yesterdaySameTimeRevenue)
         try WidgetSnapshotRecord(snapshot).save(db)
     }
 

@@ -681,8 +681,19 @@ struct BillView: View {
     @State private var printJob: PrintJob?
     @State private var isPrinting = false
     @State private var isPreparingShare = false
-    @State private var shareFile: ShareableFile?
-    @State private var showPrinterSetup = false
+    // Một sheet duy nhất theo enum (nhiều .sheet trên cùng view khiến sheet sau không mở được).
+    @State private var activeSheet: ReceiptSheet?
+
+    private enum ReceiptSheet: Identifiable {
+        case share(ShareableFile)
+        case printerSetup
+        var id: String {
+            switch self {
+            case .share(let file): return "share-\(file.id)"
+            case .printerSetup: return "printerSetup"
+            }
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -720,11 +731,13 @@ struct BillView: View {
         .background(AppTheme.palette.appBackground)
         .navigationTitle("Phiếu bán hàng")
         .navigationBarBackButtonHidden(onNewOrder != nil)
-        .sheet(item: $shareFile) { file in
-            ShareSheetView(url: file.url, subject: "Phiếu bán hàng \(receipt.order.displayOrderCode)")
-        }
-        .sheet(isPresented: $showPrinterSetup) {
-            NavigationStack { PrintersView() }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .share(let file):
+                ShareSheetView(url: file.url, subject: "Phiếu bán hàng \(receipt.order.displayOrderCode)")
+            case .printerSetup:
+                NavigationStack { PrintersView() }
+            }
         }
         .onAppear {
             printJob = try? store.repo.latestPrintJob(orderId: receipt.order.id)
@@ -960,7 +973,7 @@ struct BillView: View {
 
     private func printBill() {
         guard store.defaultPrinterProfile() != nil else {
-            showPrinterSetup = true
+            activeSheet = .printerSetup
             return
         }
         isPrinting = true
@@ -981,7 +994,7 @@ struct BillView: View {
             }.value
             isPreparingShare = false
             if let url {
-                shareFile = ShareableFile(url: url)
+                activeSheet = .share(ShareableFile(url: url))
             }
         }
     }

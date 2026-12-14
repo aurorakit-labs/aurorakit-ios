@@ -19,7 +19,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 errors = []
 
-SOURCE_ROOTS = ("QuayTapHoa", "QuayTapHoaWidget", "QuayTapHoaTests")
+SOURCE_ROOTS = ("QuayTapHoa", "QuayTapHoaWidget", "QuayTapHoaTests", "QuayTapHoaUITests")
 
 STUB_PATHS = [
     "QuayTapHoa/App/AppStore.swift",
