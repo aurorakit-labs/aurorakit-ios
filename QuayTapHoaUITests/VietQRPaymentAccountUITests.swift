@@ -71,7 +71,11 @@ final class VietQRPaymentAccountUITests: XCTestCase {
                 swipes += 1
             }
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-            if (toggle.value as? String) != "1" { toggle.tap() }
+            if (toggle.value as? String) != "1" {
+                // Chạm đúng phần công tắc ở mép phải hàng (chạm giữa hàng trúng nhãn, không đổi trạng thái).
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            }
+            XCTAssertEqual(toggle.value as? String, "1", "Toggle Đang dùng chưa bật sau khi chạm")
         }
         scrollTap(app, app.buttons["savePaymentAccountButton"])
     }
@@ -102,6 +106,8 @@ final class VietQRPaymentAccountUITests: XCTestCase {
         fillAndSave(app, accountNumber: "9876543210", accountName: "NGUYEN VAN A", makeActive: true)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "MB Bank")).firstMatch
             .waitForExistence(timeout: 5), "Tài khoản MB Bank chưa hiện sau khi lưu")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "MB Bank", "Đang dùng")).firstMatch
+            .waitForExistence(timeout: 5), "Hàng MB Bank chưa có nhãn Đang dùng sau khi lưu")
 
         // Mở lại MB: phải là tài khoản đang dùng (toggle bị khóa + ghi chú đang dùng).
         waitTap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "MB Bank")).firstMatch)
