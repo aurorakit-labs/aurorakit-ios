@@ -103,10 +103,9 @@ func formatVNDCompact(_ vnd: Int64) -> String {
     let negative = vnd < 0
     let value = negative ? -vnd : vnd
     func scaled(_ divisor: Int64, _ unit: String) -> String {
-        let ratio = Double(value) / Double(divisor)
-        let text = ratio.truncatingRemainder(dividingBy: 1) == 0
-            ? String(format: "%.0f", ratio)
-            : String(format: "%.1f", ratio).replacingOccurrences(of: ".", with: ",")
+        // Làm tròn nửa lên (1,25 → 1,3), đồng bộ với Money.compact ở target app.
+        let tenths = Int((Double(value) / Double(divisor) * 10).rounded())
+        let text = tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10),\(tenths % 10)"
         return "\(text) \(unit)"
     }
     let body: String
