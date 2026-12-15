@@ -37,7 +37,7 @@ struct PrintersView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(profile.displayName).font(.body.weight(.medium))
                                 .foregroundStyle(AppTheme.palette.textPrimary)
-                            Text("\(profile.paperWidthMm)mm · \(profile.encodingFallback == "bitmap" ? "In bitmap tiếng Việt" : "In chữ gốc")")
+                            Text("\(profile.paperWidthMm)mm · \(profile.resolvedPrintDots) dot · \(profile.encodingFallback == "bitmap" ? "In bitmap tiếng Việt" : "In chữ gốc")")
                                 .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                             if profile.isLAN {
                                 Text(profile.endpointDescription)
@@ -105,7 +105,20 @@ struct PrinterDiscoveryView: View {
     @State private var lanState: LANPrinterDiscoveryState = .searching
     @State private var lanHintVisible = false
     @State private var selectedProfile: PrinterProfile?
+    @State private var selectedIsNew = true
     @State private var showOtherDevices = false
+
+    /// Hồ sơ đã lưu của shop hiện tại: quét lại máy đã lưu phải mở đúng hồ sơ đó
+    /// (giữ khổ giấy/vùng in đã chọn), không tạo hồ sơ mới theo suy đoán.
+    private var savedProfiles: [PrinterProfile] {
+        guard let shop = store.currentShop else { return [] }
+        return (try? store.repo.printerProfiles(shopId: shop.id)) ?? []
+    }
+
+    private func openDiscovered(_ profile: PrinterProfile, isNew: Bool) {
+        selectedIsNew = isNew
+        selectedProfile = profile
+    }
 
     private var likelyPrinters: [(identifier: String, name: String, likelyPrinter: Bool)] {
         foundBLE.filter(\.likelyPrinter)
@@ -116,16 +129,27 @@ struct PrinterDiscoveryView: View {
 
     @ViewBuilder
     private func bleRow(_ printer: (identifier: String, name: String, likelyPrinter: Bool)) -> some View {
+        let saved = savedProfiles.first { $0.matchesDiscovered(transport: "ble", host: nil, port: 9100, peripheralIdentifier: printer.identifier) }
         Button {
-            selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                             displayName: printer.name,
-                                             paperWidthMm: PrinterProfile.inferredPaperWidthMm(name: printer.name, transport: "ble"),
-                                             peripheralIdentifier: printer.identifier)
+            if let saved {
+                openDiscovered(saved, isNew: false)
+            } else {
+                openDiscovered(PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                              displayName: printer.name,
+                                              paperWidthMm: PrinterProfile.inferredPaperWidthMm(name: printer.name, transport: "ble"),
+                                              peripheralIdentifier: printer.identifier), isNew: true)
+            }
         } label: {
             HStack(spacing: AppTheme.space12) {
                 Image(systemName: printer.likelyPrinter ? "printer.fill" : "dot.radiowaves.left.and.right")
                     .foregroundStyle(AppTheme.palette.primaryButton)
-                Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
+                    if let saved {
+                        Text("Đã lưu: \(saved.paperWidthMm)mm · \(saved.resolvedPrintDots) dot")
+                            .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                    }
+                }
                 Spacer()
                 StatusBadge(text: "BLE", systemImage: "dot.radiowaves.left.and.right", color: AppTheme.palette.selectedText)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
@@ -203,11 +227,16 @@ struct PrinterDiscoveryView: View {
                         .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
                 }
                 ForEach(foundLAN) { printer in
+                    let saved = savedProfiles.first { $0.matchesDiscovered(transport: "lan", host: printer.host, port: printer.port, peripheralIdentifier: nil) }
                     Button {
-                        selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                                         displayName: printer.name,
-                                                         paperWidthMm: PrinterProfile.inferredPaperWidthMm(name: printer.name, transport: "lan"),
-                                                         transport: "lan", host: printer.host, port: printer.port)
+                        if let saved {
+                            openDiscovered(saved, isNew: false)
+                        } else {
+                            openDiscovered(PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                                          displayName: printer.name,
+                                                          paperWidthMm: PrinterProfile.inferredPaperWidthMm(name: printer.name, transport: "lan"),
+                                                          transport: "lan", host: printer.host, port: printer.port), isNew: true)
+                        }
                     } label: {
                         HStack(spacing: AppTheme.space12) {
                             Image(systemName: "printer.fill").foregroundStyle(AppTheme.palette.primaryButton)
@@ -215,6 +244,10 @@ struct PrinterDiscoveryView: View {
                                 Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
                                 Text("\(printer.host):\(printer.port)").font(.caption.monospaced())
                                     .foregroundStyle(AppTheme.palette.textSecondary)
+                                if let saved {
+                                    Text("Đã lưu: \(saved.paperWidthMm)mm · \(saved.resolvedPrintDots) dot")
+                                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+                                }
                             }
                             Spacer()
                             StatusBadge(text: "LAN", systemImage: "network", color: AppTheme.palette.selectedText)
@@ -226,9 +259,9 @@ struct PrinterDiscoveryView: View {
             }
             Section {
                 Button {
-                    selectedProfile = PrinterProfile(shopId: store.currentShop?.id ?? "",
-                                                     displayName: "Máy in LAN", paperWidthMm: 80,
-                                                     transport: "lan", host: "", port: 9100)
+                    openDiscovered(PrinterProfile(shopId: store.currentShop?.id ?? "",
+                                                  displayName: "Máy in LAN", paperWidthMm: 80,
+                                                  transport: "lan", host: "", port: 9100), isNew: true)
                 } label: {
                     Label("Nhập IP máy in thủ công", systemImage: "keyboard")
                         .frame(minHeight: AppTheme.minTouch)
@@ -275,7 +308,7 @@ struct PrinterDiscoveryView: View {
         }
         .onDisappear { store.printService.stopUnifiedDiscovery() }
         .navigationDestination(item: $selectedProfile) { profile in
-            PrinterConfigView(profile: profile, isNew: true)
+            PrinterConfigView(profile: profile, isNew: selectedIsNew)
         }
     }
 }
@@ -324,7 +357,20 @@ struct PrinterConfigView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(minHeight: AppTheme.minTouch)
-                Text("Khổ giấy phải khớp máy in thì phiếu mới fit trọn: XP-Q200, POS-58, MTP-2 là 58mm; XP-80C, POS-80 là 80mm. Phiếu in thử có thước căn mép ở đầu — vạch nào bị cắt khỏi giấy thì đổi khổ giấy rồi in thử lại.")
+                .onChange(of: profile.paperWidthMm) { _, newValue in
+                    // Đổi khổ giấy thì vùng in về mặc định của khổ đó (58→384, 80→576).
+                    profile.printableDots = newValue >= 80 ? 576 : 384
+                }
+                Picker("Vùng in (dot)", selection: $profile.printableDots) {
+                    if profile.paperWidthMm >= 80 {
+                        Text("576 dot").tag(Int64(576))
+                        Text("512 dot").tag(Int64(512))
+                    } else {
+                        Text("384 dot").tag(Int64(384))
+                    }
+                }
+                .frame(minHeight: AppTheme.minTouch)
+                Text("Khổ giấy và vùng in phải khớp đầu in thì phiếu mới fit trọn: POS-58, MTP-2 là 58mm/384 dot; XP-Q200, XP-80C, POS-80 là 80mm (đa số 576 dot, một số máy K80 dùng đầu in 512 dot). Phiếu in thử có thước căn mép ở đầu — vạch nào bị cắt khỏi giấy thì đổi khổ/vùng in rồi in thử lại. Máy quét qua Bonjour chưa rõ khổ giấy: chọn tại đây trước khi lưu, app giữ nguyên lựa chọn ở các lần quét sau.")
                     .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 Picker("Tiếng Việt", selection: $profile.encodingFallback) {
                     Text("Bitmap (khuyên dùng)").tag("bitmap")
@@ -401,6 +447,10 @@ struct PrinterConfigView: View {
         .dismissKeyboardOnTap()
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle("Cấu hình máy in")
+        .onAppear {
+            // Hồ sơ cũ (printableDots = 0) hoặc hồ sơ mới: hiện đúng vùng in sẽ dùng khi in.
+            profile.printableDots = profile.resolvedPrintDots
+        }
     }
 
     #if DEBUG

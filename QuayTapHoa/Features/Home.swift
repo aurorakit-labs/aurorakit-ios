@@ -11,6 +11,7 @@ struct HomeView: View {
     var onOpenSettings: () -> Void
     @State private var dashboardPeriod: RevenuePeriod = .day
     @State private var dashboardSummary: RevenueSummary?
+    @State private var revenuePushed = false
 
     var body: some View {
         ScrollView {
@@ -27,6 +28,12 @@ struct HomeView: View {
         .background(AppTheme.palette.appBackground)
         .navigationTitle(store.currentShop?.name ?? "Trang chủ")
         .onAppear { store.refreshDerived() }
+        .navigationDestination(isPresented: $revenuePushed) {
+            RevenueView(initialPeriod: .day, initialAnchor: Date())
+        }
+        .onChange(of: store.revenueDeepLinkRequest) { _, _ in
+            if !store.isStaff { revenuePushed = true }
+        }
     }
 
     private var header: some View {
