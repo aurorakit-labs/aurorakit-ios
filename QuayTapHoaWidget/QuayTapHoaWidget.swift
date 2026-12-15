@@ -144,6 +144,9 @@ enum WidgetPalette {
     static let deepTeal = Color(red: 0.016, green: 0.227, blue: 0.196)   // #063A32
     static let teal = Color(red: 0.027, green: 0.365, blue: 0.337)       // #075D56
     static let mint = Color(red: 0.490, green: 0.859, blue: 0.816)       // #7DDBD0
+    static let barMuted = Color(red: 0.314, green: 0.557, blue: 0.506)   // #508E81 (Figma)
+    static let barToday = Color(red: 0.620, green: 0.933, blue: 0.859)   // #9EEEDB (Figma)
+    static let cardBackground = Color(red: 0.071, green: 0.227, blue: 0.220) // #123A38 (Figma)
     static let amber = Color(red: 1.0, green: 0.722, blue: 0.302)        // #FFB84D
     static let softWhite = Color.white.opacity(0.72)
 
@@ -156,8 +159,8 @@ enum WidgetPalette {
 /// Biểu đồ cột 7 ngày: cột hôm nay màu hổ phách nổi bật, các ngày trước màu bạc hà.
 struct RevenueBars: View {
     var values: [Int64]
-    var barColor: Color = WidgetPalette.mint
-    var todayColor: Color = WidgetPalette.amber
+    var barColor: Color = WidgetPalette.barMuted
+    var todayColor: Color = WidgetPalette.barToday
     var showLabels: Bool = false
     var height: CGFloat = 44
     var hideAmounts: Bool = false
@@ -188,7 +191,7 @@ struct RevenueBars: View {
         let date = Calendar.current.date(byAdding: .day, value: -offsetFromToday, to: Date()) ?? Date()
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "vi_VN")
-        formatter.dateFormat = "EEEEE"
+        formatter.dateFormat = "dd"
         return formatter.string(from: date)
     }
 }
@@ -237,9 +240,9 @@ struct RevenueWidgetView: View {
 
     private var hideAmounts: Bool { entry.hideAmounts }
 
-    /// Số tiền hiển thị theo trạng thái ẩn/hiện.
-    private func money(_ vnd: Int64) -> String { hideAmounts ? "••••••" : formatVNDCompact(vnd) }
-    private func moneyFull(_ vnd: Int64) -> String { hideAmounts ? "••••••" : formatVND(vnd) }
+    /// Số tiền hiển thị theo trạng thái ẩn/hiện (Figma: ẩn thì ghi "Đã ẩn số liệu", không hiện số đơn).
+    private func money(_ vnd: Int64) -> String { hideAmounts ? "Đã ẩn số liệu" : formatVNDCompact(vnd) }
+    private func moneyFull(_ vnd: Int64) -> String { hideAmounts ? "Đã ẩn số liệu" : formatVND(vnd) }
 
     var body: some View {
         Group {
@@ -288,7 +291,9 @@ struct RevenueWidgetView: View {
                 .font(.title2.bold().monospacedDigit()).foregroundStyle(.white).lineLimit(1)
                 .minimumScaleFactor(0.7)
             HStack(spacing: 6) {
-                Text("\(snapshot.orderCount) đơn hôm nay").font(.caption2).foregroundStyle(WidgetPalette.softWhite)
+                if !hideAmounts {
+                    Text("\(snapshot.orderCount) đơn hôm nay").font(.caption2).foregroundStyle(WidgetPalette.softWhite)
+                }
                 if !hideAmounts, let change = snapshot.changePercent {
                     Label("\(abs(change))%", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
                         .font(.caption2.bold())
@@ -312,7 +317,9 @@ struct RevenueWidgetView: View {
                     .font(.title3.bold().monospacedDigit()).foregroundStyle(.white).lineLimit(1)
                     .minimumScaleFactor(0.65)
                 HStack(spacing: 6) {
-                    Text("\(snapshot.orderCount) đơn hôm nay").font(.caption2).foregroundStyle(WidgetPalette.softWhite)
+                    if !hideAmounts {
+                        Text("\(snapshot.orderCount) đơn hôm nay").font(.caption2).foregroundStyle(WidgetPalette.softWhite)
+                    }
                     if !hideAmounts, let change = snapshot.changePercent {
                         Label("\(abs(change))% \(snapshot.comparisonIsSameTime ? "so với cùng giờ hôm qua" : "so với hôm qua")", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
                             .font(.caption2.bold())
@@ -330,7 +337,7 @@ struct RevenueWidgetView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("7 ngày qua").font(.caption2.weight(.semibold)).foregroundStyle(WidgetPalette.softWhite)
                 RevenueBars(values: hideAmounts ? Array(repeating: 0, count: 7) : snapshot.chartRevenues, showLabels: true, height: 62, hideAmounts: hideAmounts)
-                Text(hideAmounts ? "Tổng ••••••" : "Tổng \(formatVNDCompact(snapshot.chartRevenues.reduce(0, +)))")
+                Text(hideAmounts ? "Tổng 7 ngày đã ẩn" : "Tổng \(formatVNDCompact(snapshot.chartRevenues.reduce(0, +)))")
                     .font(.caption2).foregroundStyle(WidgetPalette.softWhite)
             }
             .frame(width: 132)
@@ -357,8 +364,10 @@ struct RevenueWidgetView: View {
                 .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                 .widgetAccentable()
             HStack(spacing: 8) {
-                Text("\(snapshot.orderCount) đơn hôm nay")
-                    .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(.white)
+                if !hideAmounts {
+                    Text("\(snapshot.orderCount) đơn hôm nay")
+                        .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(.white)
+                }
                 if !hideAmounts, let change = snapshot.changePercent {
                     Label("\(abs(change))% \(snapshot.comparisonIsSameTime ? "so với cùng giờ hôm qua" : "so với hôm qua")",
                           systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
@@ -377,11 +386,18 @@ struct RevenueWidgetView: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 5) {
-                Text("Doanh thu 7 ngày qua").font(.caption.weight(.semibold)).foregroundStyle(WidgetPalette.softWhite)
+                HStack {
+                    Text("Doanh thu 7 ngày").font(.caption.weight(.semibold)).foregroundStyle(WidgetPalette.softWhite)
+                    Spacer()
+                    if !hideAmounts {
+                        Text("Hôm nay \(formatVNDCompact(snapshot.revenueVnd))")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(WidgetPalette.barToday)
+                    }
+                }
                 RevenueBars(values: hideAmounts ? Array(repeating: 0, count: 7) : snapshot.chartRevenues,
                             showLabels: true, height: 86, hideAmounts: hideAmounts)
                 HStack {
-                    Text(hideAmounts ? "Tổng 7 ngày ••••••" : "Tổng 7 ngày \(formatVNDCompact(snapshot.chartRevenues.reduce(0, +)))")
+                    Text(hideAmounts ? "Tổng 7 ngày đã ẩn" : "Tổng 7 ngày \(formatVNDCompact(snapshot.chartRevenues.reduce(0, +)))")
                         .font(.caption2).foregroundStyle(WidgetPalette.softWhite)
                     Spacer()
                     Text("Chạm để mở doanh thu").font(.caption2).foregroundStyle(WidgetPalette.softWhite.opacity(0.8))
@@ -397,7 +413,19 @@ struct RevenueWidgetView: View {
     /// dùng trọn chiều ngang/chiều cao iOS cấp, không bị cắt thành "7,…".
     /// Tên shop dài bị cắt trước; doanh thu và số đơn luôn giữ đủ nhờ định dạng gọn + co chữ.
     private func lockRectangular(_ snapshot: WidgetSnapshotData) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        if hideAmounts {
+            // Figma trạng thái riêng tư: không hiện số tiền/số đơn, chỉ mời mở app.
+            return AnyView(VStack(alignment: .leading, spacing: 0) {
+                Text("Doanh thu hôm nay").font(.caption.weight(.semibold)).lineLimit(1)
+                Text("Đã ẩn số liệu")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
+                    .widgetAccentable()
+                Text("Mở Quầy Tạp Hóa").font(.caption2).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading))
+        }
+        return AnyView(VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Image(systemName: "storefront.fill").font(.caption2)
                 Text(snapshot.shopName)
@@ -405,24 +433,22 @@ struct RevenueWidgetView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
-                if hideAmounts {
-                    Image(systemName: "eye.slash.fill").font(.caption2).fixedSize()
-                } else if let change = snapshot.changePercent {
+                if let change = snapshot.changePercent {
                     Label("\(abs(change))%", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
                         .font(.caption2.bold())
                         .lineLimit(1)
                         .fixedSize()
                 }
             }
-            Text(money(snapshot.revenueVnd))
-                .font(.system(size: 32, weight: .bold, design: .rounded).monospacedDigit())
+            Text(formatVNDCompact(snapshot.revenueVnd))
+                .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.4)
                 .layoutPriority(1)
                 .widgetAccentable()
             HStack(spacing: 5) {
                 Text("\(snapshot.orderCount) đơn hôm nay")
-                    .font(.headline.weight(.semibold).monospacedDigit())
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
                     .layoutPriority(1)
@@ -433,12 +459,12 @@ struct RevenueWidgetView: View {
                     .fixedSize()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading))
     }
 
     private func lockInline(_ snapshot: WidgetSnapshotData) -> some View {
         // Số liệu đứng trước tên shop để phần bị iOS cắt là tên shop, không phải doanh thu.
-        Label("\(money(snapshot.revenueVnd)) · \(snapshot.orderCount) đơn · \(snapshot.shopName)", systemImage: "storefront.fill")
+        Label(hideAmounts ? "Đã ẩn số liệu · \(snapshot.shopName)" : "\(formatVNDCompact(snapshot.revenueVnd)) · \(snapshot.orderCount) đơn · \(snapshot.shopName)", systemImage: "storefront.fill")
     }
 
     private func lockCircular(_ snapshot: WidgetSnapshotData) -> some View {
@@ -450,7 +476,9 @@ struct RevenueWidgetView: View {
                     .minimumScaleFactor(0.45)
                     .lineLimit(1)
                     .widgetAccentable()
-                Text("\(snapshot.orderCount) đơn").font(.caption2).lineLimit(1)
+                if !hideAmounts {
+                    Text("\(snapshot.orderCount) đơn").font(.caption2).lineLimit(1)
+                }
             }
             .padding(4)
         }
@@ -486,7 +514,107 @@ struct RevenueWidget: Widget {
 struct QuayTapHoaWidgetBundle: WidgetBundle {
     var body: some Widget {
         RevenueWidget()
+        SellingActivityWidget()
     }
+}
+
+/// Live Activity "Đang bán hàng" theo Figma 57-35: thẻ màn hình khóa nền #123A38,
+/// viền mint mờ, doanh thu lớn, hàng meta số đơn/giờ cập nhật, biểu đồ 7 cột
+/// (cột hôm nay mint sáng), dòng cuối "Xem doanh thu".
+struct SellingActivityWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: SellingActivityAttributes.self) { context in
+            SellingActivityLockView(attributes: context.attributes, state: context.state)
+                .activityBackgroundTint(WidgetPalette.cardBackground)
+                .activitySystemActionForegroundColor(WidgetPalette.barToday)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Đang bán hàng").font(.caption2.weight(.semibold)).foregroundStyle(WidgetPalette.barToday)
+                        Text(context.attributes.shopName).font(.caption).lineLimit(1)
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text(formatVNDCompact(context.state.revenueVnd))
+                        .font(.headline.bold().monospacedDigit())
+                        .privacySensitive()
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack {
+                        Text("\(context.state.orderCount) đơn đã thanh toán").font(.caption)
+                        Spacer()
+                        Text("Cập nhật \(updatedClock(context.state.updatedAtUtc))").font(.caption2)
+                    }
+                }
+            } compactLeading: {
+                Image(systemName: "storefront.fill").foregroundStyle(WidgetPalette.barToday)
+            } compactTrailing: {
+                Text(formatVNDCompact(context.state.revenueVnd))
+                    .font(.caption.bold().monospacedDigit())
+                    .privacySensitive()
+            } minimal: {
+                Image(systemName: "storefront.fill").foregroundStyle(WidgetPalette.barToday)
+            }
+            .widgetURL(URL(string: "quaytaphoa://shop/\(context.attributes.shopId)/revenue"))
+        }
+    }
+}
+
+struct SellingActivityLockView: View {
+    var attributes: SellingActivityAttributes
+    var state: SellingActivityAttributes.ContentState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Đang bán hàng · \(attributes.shopName)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(red: 0.659, green: 0.914, blue: 0.867)) // #A8E9DD
+                .lineLimit(1)
+            Text(formatVND(state.revenueVnd))
+                .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .privacySensitive()
+            HStack {
+                Text("\(state.orderCount) đơn đã thanh toán")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Color(red: 0.906, green: 0.965, blue: 0.949)) // #E7F6F2
+                Spacer()
+                Text("Cập nhật \(updatedClock(state.updatedAtUtc))")
+                    .font(.caption)
+                    .foregroundStyle(Color(red: 0.702, green: 0.835, blue: 0.808)) // #B3D5CE
+            }
+            HStack {
+                Text("Doanh thu 7 ngày")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.906, green: 0.965, blue: 0.949))
+                Spacer()
+                Text("Hôm nay \(formatVNDCompact(state.revenueVnd))")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(WidgetPalette.barToday)
+                    .privacySensitive()
+            }
+            RevenueBars(values: state.dailyRevenues, showLabels: true, height: 42)
+            Text("Xem doanh thu")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(red: 0.553, green: 0.878, blue: 0.824)) // #8DE0D2
+        }
+        .padding(14)
+        .overlay(
+            RoundedRectangle(cornerRadius: 22)
+                .stroke(WidgetPalette.mint.opacity(0.32), lineWidth: 1)
+        )
+        .widgetURL(URL(string: "quaytaphoa://shop/\(attributes.shopId)/revenue"))
+    }
+}
+
+private func updatedClock(_ ms: Int64) -> String {
+    guard ms > 0 else { return "—" }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "vi_VN")
+    formatter.dateFormat = "HH:mm"
+    return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
 }
 
 // MARK: - Preview Lock Screen (tên shop dài, doanh thu lớn, chưa có đơn)
