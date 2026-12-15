@@ -57,13 +57,20 @@ app vài giờ (dấu "cũ").
   7 ngày. Dữ liệu thật theo múi giờ shop từ snapshot dùng chung.
 - **Deep link**: chạm widget mở đúng shop của snapshot và vào thẳng màn
   Doanh thu (ngày hiện tại) thay vì chỉ chọn shop.
-- **Live Activity**: giữ quyết định không triển khai ở trên — app vẫn
-  không có hoạt động bán hàng do người dùng chủ động bắt đầu/kết thúc;
-  thêm nút bật/tắt "phiên theo dõi" chỉ để hiện thẻ lớn sẽ là quy trình
-  ca trá hình và để lại Activity treo. Phần của khung Figma chưa triển
-  khai được: thẻ lớn dạng Live Activity/Dynamic Island và kích thước
-  khung Lock Screen lớn hơn khung accessory iOS cấp. Khi app có luồng
-  vòng đời thật (ví dụ đơn chờ khách lấy), đánh giá lại.
+- **Live Activity "Đang bán hàng"** (Figma cột 3, node 57-35): triển khai
+  vì thiết kế xác định rõ đây là hoạt động do người dùng bật. Chủ shop bật
+  ở Trang chủ ("Bật thẻ màn hình khóa"), thẻ cập nhật sau mỗi đơn/hủy
+  đơn/nhận đơn LAN, tự kết thúc khi tắt tay, đổi shop hoặc hết ngày kinh
+  doanh (staleDate cuối ngày theo múi giờ shop). Không có phân ca hay
+  gán nhân viên — chỉ là thẻ theo dõi doanh thu của chính chủ shop.
+  Thẻ bám Figma: nền #123A38, viền mint 32%, dòng "Đang bán hàng ·
+  <shop>", doanh thu 34pt, "N đơn đã thanh toán" + "Cập nhật HH:mm",
+  biểu đồ 7 cột (#508E81, hôm nay #9EEEDB, nhãn ngày + Nay), dòng cuối
+  "Xem doanh thu"; chạm thẻ mở đúng shop + màn Doanh thu. Số tiền đánh
+  dấu privacySensitive để iOS tự ẩn khi màn hình khóa yêu cầu xác thực.
+  Dynamic Island: compact hiện doanh thu gọn, expanded hiện shop + doanh
+  thu + số đơn. Phần vẫn chịu giới hạn iOS: kích thước khung Lock Screen
+  accessory và tần suất cập nhật do hệ thống quyết định.
 - Preview bổ sung: Lock Screen ẩn số tiền, thẻ lớn có dữ liệu, thẻ lớn
   chưa có đơn + ẩn tiền. Nghiệm thu máy thật: iPhone cỡ nhỏ, tên shop
   dài, số tiền lớn, chưa có đơn, ẩn tiền, chạm widget mở đúng shop.
