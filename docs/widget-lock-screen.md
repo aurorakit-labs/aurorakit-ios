@@ -42,3 +42,28 @@ Preview trong Xcode: tên shop dài + doanh thu lớn, chưa có đơn, doanh th
 tỷ, dữ liệu cũ, và widget Màn hình chính cỡ vừa. Trên iPhone thật: kiểm
 tra Lock Screen với tên shop dài, số tiền lớn, chưa có đơn và sau khi tắt
 app vài giờ (dấu "cũ").
+
+## Cập nhật 15/12/2026 — theo Figma node 57-2 / 57-30
+
+- **Trạng thái ẩn số tiền**: widget cấu hình được (nhấn giữ widget → sửa):
+  bật "Ẩn số tiền" thì doanh thu hiện `••••••`, phần trăm thay đổi và
+  giá trị biểu đồ bị ẩn (cột về 0, nhãn trợ năng cũng không đọc số tiền),
+  vẫn hiện số đơn, tên shop và giờ cập nhật. Áp dụng cho Lock Screen
+  (rectangular/inline/circular) và Màn hình chính (nhỏ/vừa/lớn).
+- **Thẻ lớn**: triển khai dạng widget Màn hình chính cỡ lớn (systemLarge)
+  bám frame Figma 57-30: tên shop + giờ cập nhật, doanh thu lớn, số đơn,
+  so sánh cùng giờ hôm qua, sản phẩm bán chạy, biểu đồ 7 cột cùng thang
+  đo với cột hôm nay tô nổi (hổ phách), ngày trống là cột mờ thấp, tổng
+  7 ngày. Dữ liệu thật theo múi giờ shop từ snapshot dùng chung.
+- **Deep link**: chạm widget mở đúng shop của snapshot và vào thẳng màn
+  Doanh thu (ngày hiện tại) thay vì chỉ chọn shop.
+- **Live Activity**: giữ quyết định không triển khai ở trên — app vẫn
+  không có hoạt động bán hàng do người dùng chủ động bắt đầu/kết thúc;
+  thêm nút bật/tắt "phiên theo dõi" chỉ để hiện thẻ lớn sẽ là quy trình
+  ca trá hình và để lại Activity treo. Phần của khung Figma chưa triển
+  khai được: thẻ lớn dạng Live Activity/Dynamic Island và kích thước
+  khung Lock Screen lớn hơn khung accessory iOS cấp. Khi app có luồng
+  vòng đời thật (ví dụ đơn chờ khách lấy), đánh giá lại.
+- Preview bổ sung: Lock Screen ẩn số tiền, thẻ lớn có dữ liệu, thẻ lớn
+  chưa có đơn + ẩn tiền. Nghiệm thu máy thật: iPhone cỡ nhỏ, tên shop
+  dài, số tiền lớn, chưa có đơn, ẩn tiền, chạm widget mở đúng shop.
