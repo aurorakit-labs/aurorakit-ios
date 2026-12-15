@@ -655,15 +655,16 @@ final class AppStore {
     var revenueDeepLinkRequest = 0
 
     func handleDeepLink(_ url: URL) {
-        guard url.scheme == "quaytaphoa" else { return }
+        // Chỉ nhận đúng hai dạng link của widget: quaytaphoa://shop/<id> và
+        // quaytaphoa://shop/<id>/revenue. Shop phải tồn tại trên máy này;
+        // link lạ bị bỏ qua, không thực hiện hành động nào khác.
+        guard url.scheme == "quaytaphoa", url.host == "shop" else { return }
         let parts = url.pathComponents.filter { $0 != "/" }
-        if url.host == "shop", let shopId = parts.first,
-           let shop = shops.first(where: { $0.id == shopId }) {
-            selectShop(shop)
-            // quaytaphoa://shop/<id>/revenue: mở đúng shop rồi vào chi tiết doanh thu.
-            if parts.contains("revenue"), !isStaff {
-                revenueDeepLinkRequest += 1
-            }
+        guard let shopId = parts.first, parts.count <= 2,
+              let shop = shops.first(where: { $0.id == shopId }) else { return }
+        selectShop(shop)
+        if parts.count == 2, parts[1] == "revenue", !isStaff {
+            revenueDeepLinkRequest += 1
         }
     }
 }
