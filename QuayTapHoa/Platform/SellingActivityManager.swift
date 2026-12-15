@@ -27,7 +27,7 @@ enum SellingActivityManager {
             return false
         }
         if let existing = activeActivity, existing.attributes.shopId == snapshot.shopId {
-            update(snapshot: snapshot, timezoneId: timezoneId)
+            update(snapshot: snapshot)
             return true
         }
         endAll()

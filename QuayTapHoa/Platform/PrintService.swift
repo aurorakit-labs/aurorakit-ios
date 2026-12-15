@@ -1126,7 +1126,10 @@ final class LANPrinterTransport {
         log.info("Kết nối máy in LAN \(trimmedHost, privacy: .public):\(port), gửi \(data.count) byte")
         #if DEBUG
         // Đối chiếu hai đầu khi test giả lập: phía nhận bắt .bin rồi so byte + SHA-256 với log này.
-        log.info("Payload in: \(data.count) byte, SHA-256 \(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), privacy: .public)")
+        var hasher = SHA256()
+        hasher.update(data: data)
+        let payloadHash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        log.info("Payload in: \(data.count) byte, SHA-256 \(payloadHash, privacy: .public)")
         #endif
         let connection = NWConnection(host: NWEndpoint.Host(trimmedHost), port: nwPort, using: .tcp)
         return await withCheckedContinuation { continuation in

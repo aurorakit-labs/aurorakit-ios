@@ -23,7 +23,7 @@ enum WidgetSnapshotWriter {
         }
         WidgetCenter.shared.reloadAllTimelines()
         // Live Activity "Đang bán hàng" (nếu chủ shop đã bật) nhận cùng snapshot này.
-        SellingActivityManager.update(snapshot: snapshot)
+        Task { @MainActor in SellingActivityManager.update(snapshot: snapshot) }
     }
 
     static func read() -> WidgetSnapshot? {
