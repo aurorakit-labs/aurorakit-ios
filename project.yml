@@ -25,6 +25,8 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: QuayTapHoa
+      # Live Activity attributes dùng chung app + widget extension.
+      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app
@@ -45,6 +47,7 @@ targets:
     dependencies:
       - package: GRDB
         product: GRDB
+      - sdk: ActivityKit.framework
       - target: QuayTapHoaWidget
         embed: true
   QuayTapHoaWidget:
@@ -53,6 +56,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: QuayTapHoaWidget
+      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.widget
@@ -67,6 +71,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
         SKIP_INSTALL: "YES"
+    dependencies:
+      - sdk: ActivityKit.framework
   QuayTapHoaTests:
     type: bundle.unit-test
     platform: iOS
