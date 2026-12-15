@@ -622,12 +622,19 @@ final class AppStore {
 
     // MARK: - Deep link widget
 
+    /// Bộ đếm yêu cầu mở màn Doanh thu từ widget (RootView/HomeView quan sát để điều hướng).
+    var revenueDeepLinkRequest = 0
+
     func handleDeepLink(_ url: URL) {
         guard url.scheme == "quaytaphoa" else { return }
         let parts = url.pathComponents.filter { $0 != "/" }
         if url.host == "shop", let shopId = parts.first,
            let shop = shops.first(where: { $0.id == shopId }) {
             selectShop(shop)
+            // quaytaphoa://shop/<id>/revenue: mở đúng shop rồi vào chi tiết doanh thu.
+            if parts.contains("revenue"), !isStaff {
+                revenueDeepLinkRequest += 1
+            }
         }
     }
 }
