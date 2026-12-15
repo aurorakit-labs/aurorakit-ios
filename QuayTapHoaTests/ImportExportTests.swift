@@ -225,14 +225,14 @@ final class ImportExportTests: XCTestCase {
 
     func testNativeTextLinesCarryPaidAndCancelledStamps() {
         let paid = ReceiptTemplate.textLines(receipt: makeReceipt(status: .paid, isPaymentSlip: false),
-                                             paperWidthMm: 80)
+                                             printDots: 576)
         XCTAssertTrue(paid.contains { $0.contains("*** ĐÃ THANH TOÁN ***") }, "\(paid)")
         let cancelled = ReceiptTemplate.textLines(receipt: makeReceipt(status: .cancelled, isPaymentSlip: false),
-                                                  paperWidthMm: 58)
+                                                  printDots: 384)
         XCTAssertTrue(cancelled.contains { $0.contains("*** ĐÃ HỦY ***") }, "\(cancelled)")
         // Phiếu thanh toán chưa thanh toán không đóng dấu (nơi đó in QR).
         let slip = ReceiptTemplate.textLines(receipt: makeReceipt(status: .paid, isPaymentSlip: true),
-                                             paperWidthMm: 80)
+                                             printDots: 576)
         XCTAssertFalse(slip.contains { $0.contains("*** ĐÃ THANH TOÁN ***") })
     }
 
@@ -262,7 +262,8 @@ final class ImportExportTests: XCTestCase {
     }
 
     func testInferredPaperWidth() {
-        XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "XP-Q200", transport: "lan"), 58)
+        // XP-Q200 là máy 80mm (sửa ở đợt 15/12; kỳ vọng cũ 58 khiến CI PR #14 fail).
+        XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "XP-Q200", transport: "lan"), 80)
         XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "XP-80C", transport: "lan"), 80)
         XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "POS-58", transport: "ble"), 58)
         // POS-580 là máy 58mm dù tên chứa dãy "80".

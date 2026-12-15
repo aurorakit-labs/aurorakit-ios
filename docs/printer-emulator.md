@@ -41,3 +41,20 @@ Script nghe TCP 9100, lưu từng job in thành file `.bin` + `.txt` (phần ch�
 - **Tiếng Việt vỡ dấu, mất watermark, ký tự rác cuối phiếu:** hồ sơ đang ở chế độ “Chữ gốc máy in” (native) trên máy/giả lập không có bảng mã tiếng Việt — byte UTF-8 bị đọc theo bảng mã khác, watermark ảnh không tồn tại ở đường chữ gốc (chỉ có dòng `*** ĐÃ THANH TOÁN ***`), và byte đa byte có thể bị hiểu thành lệnh. Chuyển hồ sơ sang **Bitmap (khuyên dùng)** rồi in thử lại; màn Cấu hình máy in cảnh báo ngay khi chọn Chữ gốc.
 - **Chữ bị cắt:** kiểm tra khổ giấy trong app khớp khổ giấy của giả lập/máy in (58mm = 384 chấm, 80mm = 576 chấm).
 - **Phiếu xé dòng, lệch cột, cắt mép trái:** dấu hiệu byte/dòng của stream không khớp chiều rộng decoder giả định — thường do khổ giấy hồ sơ trong app lệch khổ giấy của giả lập/máy in (ví dụ hồ sơ 80mm in sang XP-Q200 58mm), hoặc decoder bỏ qua header GS v 0. Kiểm tra: (1) khổ giấy hồ sơ khớp máy (XP-Q200 = 58mm), in thử và nhìn hai vạch thước căn mép; (2) bản Debug: màn Cấu hình máy in có mục "Debug: ảnh phiếu trước mã hóa" để chia sẻ ảnh nguồn — ảnh nguồn đúng mà bản in vẫn xé thì lỗi ở decoder/khổ giấy phía máy in, không phải layout; log Console.app category `ReceiptDebug` ghi chiều rộng dot, byte/dòng, chiều cao và số khối của từng lần in; (3) đối chiếu bằng trình xem ESC/POS khác: gửi file mẫu `tools/escpos_emulator.py` xuất ra hoặc phiếu mẫu của chính giả lập. Encoder của app gửi GS P 203dpi + GS L lề 0 + GS W đúng chiều rộng ảnh và chia raster thành khối GS v 0 tối đa 128 dòng để mọi decoder đọc đúng từng khối. Đường LAN gửi theo khối 16KB và chờ trước khi đóng kết nối để không mất đuôi phiếu (mất đuôi gây ký tự rác cuối phiếu). App không gửi lệnh mở ngăn kéo (ESC p) trong In thử hay in lại — trạng thái ngăn kéo trên giả lập là trạng thái của chính giả lập.
+
+## Bắt .bin và so byte/hash hai đầu (đợt 15/12/2026)
+
+Bản Debug ghi log `Payload in: <N> byte, SHA-256 <hash>` (category `PrinterLAN`) trước khi gửi.
+Phía nhận: chạy `python3 tools/escpos_emulator.py --port 19100 --out /tmp/escpos-jobs`
+(cổng phụ để không đụng giả lập đang chạy ở 9100), trỏ hồ sơ máy in trong app tới cổng đó,
+in cùng một đơn mẫu rồi so `job-XXXX.bin` với log: số byte và SHA-256 phải khớp.
+File `.pbm` của công cụ chỉ lấy khối raster đầu — muốn kiểm tra cả phiếu phải giải mã
+toàn bộ `.bin` (mọi khối GS v 0) bằng bộ giải mã độc lập.
+
+Kết quả tái hiện 15/12/2026 (script `escpos-repro/repro3.py` phía phát triển):
+K58 384 dot, K80 576 dot và K80 512 dot đều khớp byte/hash hai đầu và giải mã đủ dòng;
+TCP chia nhỏ từng byte không ảnh hưởng; cắt đuôi stream ở 80% tái hiện đúng triệu chứng
+"đầu phiếu đọc được, phần sau ký tự rác". Nguyên nhân phiếu K80 dựng 384 dot là suy khổ
+giấy từ tên máy (XP-Q200 bị xếp nhầm 58mm) cộng quét lại tạo hồ sơ mới — đã sửa trong app:
+XP-Q200 suy 80mm, quét lại máy đã lưu mở đúng hồ sơ đã lưu, vùng in dot (384/512/576)
+chọn riêng ở màn cấu hình.

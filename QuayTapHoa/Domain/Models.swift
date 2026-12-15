@@ -447,6 +447,9 @@ public struct PrinterProfile: Codable, Equatable, Hashable, Identifiable, Sendab
     public var shopId: String
     public var displayName: String
     public var paperWidthMm: Int64
+    /// Vùng in hữu dụng theo dot của đầu in (0 = tự theo khổ giấy: 58mm→384, 80mm→576).
+    /// Tách khỏi khổ giấy vì máy K80 có đầu in 576 hoặc 512 dot tùy model.
+    public var printableDots: Int64
     public var transport: String // ble / lan
     public var modelName: String
     public var encodingFallback: String // bitmap / native
@@ -457,12 +460,13 @@ public struct PrinterProfile: Codable, Equatable, Hashable, Identifiable, Sendab
     public var isEmulator: Bool
 
     public init(id: String = UUID().uuidString, shopId: String, displayName: String,
-                paperWidthMm: Int64 = 58, transport: String = "ble", modelName: String = "",
+                paperWidthMm: Int64 = 58, printableDots: Int64 = 0, transport: String = "ble", modelName: String = "",
                 encodingFallback: String = "bitmap", peripheralIdentifier: String? = nil,
                 host: String? = nil, port: Int64 = 9100, isEmulator: Bool = false) {        self.id = id
         self.shopId = shopId
         self.displayName = displayName
         self.paperWidthMm = paperWidthMm
+        self.printableDots = printableDots
         self.transport = transport
         self.modelName = modelName
         self.encodingFallback = encodingFallback
@@ -473,26 +477,46 @@ public struct PrinterProfile: Codable, Equatable, Hashable, Identifiable, Sendab
     }
 
     public var isLAN: Bool { transport == "lan" }
+
+    /// Vùng in theo dot dùng để dựng phiếu: giá trị đã lưu nếu hợp lệ, không thì theo khổ giấy.
+    public var resolvedPrintDots: Int64 {
+        if printableDots == 384 || printableDots == 512 || printableDots == 576 { return printableDots }
+        return paperWidthMm >= 80 ? 576 : 384
+    }
+
+    /// Khớp một máy vừa quét được với hồ sơ đã lưu để giữ nguyên cấu hình (khổ giấy, vùng in…)
+    /// thay vì tạo hồ sơ mới theo suy đoán mỗi lần quét.
+    public func matchesDiscovered(transport: String, host: String?, port: Int64, peripheralIdentifier: String?) -> Bool {
+        guard self.transport == transport else { return false }
+        if transport == "lan" {
+            guard let host, let savedHost = self.host else { return false }
+            return savedHost.caseInsensitiveCompare(host) == .orderedSame && self.port == port
+        }
+        guard let peripheralIdentifier, let saved = self.peripheralIdentifier else { return false }
+        return saved.caseInsensitiveCompare(peripheralIdentifier) == .orderedSame
+    }
     public var endpointDescription: String {
         if isLAN { return "\(host ?? ""):\(port)" }
         return "Bluetooth LE"
     }
 
-    /// Suy khổ giấy từ tên máy in để phiếu fit ngay lần đầu: model 80mm thường có "80" trong tên,
-    /// model 58mm phổ biến (XP-Q200, MTP-2, RPP02, PT-210...) liệt kê rõ. Không rõ thì LAN 80, BLE 58.
+    /// Suy khổ giấy từ tên máy in để phiếu fit ngay lần đầu: model 80mm thường có "80" trong tên
+    /// (XP-Q200 là máy 80mm), model 58mm phổ biến (POS-58, MTP-2, RPP02, PT-210...) liệt kê rõ.
+    /// Không rõ thì LAN 80, BLE 58. Đây chỉ là giá trị khởi tạo khi chưa có hồ sơ lưu;
+    /// quét lại máy đã lưu phải dùng hồ sơ đã lưu (xem matchesDiscovered).
     public static func inferredPaperWidthMm(name: String, transport: String) -> Int64 {
         let lower = name.lowercased()
         // Kiểm tra 58mm trước và từ khóa 80mm phải cụ thể: "POS-580" là máy 58mm
         // (chứa "58") chứ không phải 80mm dù tên có dãy "80".
-        let keywords58 = ["58", "q200", "mtp-2", "rpp02", "pt-210", "pos-58", "58mm", "mpt-ii"]
-        let keywords80 = ["80c", "80mm", "pos80", "pos-80", "xp-80", "rp80", "q80", "-80", "80-"]
+        let keywords58 = ["58", "mtp-2", "rpp02", "pt-210", "pos-58", "58mm", "mpt-ii"]
+        let keywords80 = ["80c", "80mm", "pos80", "pos-80", "xp-80", "rp80", "q80", "q200", "-80", "80-"]
         if keywords58.contains(where: { lower.contains($0) }) { return 58 }
         if keywords80.contains(where: { lower.contains($0) }) { return 80 }
         return transport == "lan" ? 80 : 58
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, shopId, displayName, paperWidthMm, transport, modelName, encodingFallback
+        case id, shopId, displayName, paperWidthMm, printableDots, transport, modelName, encodingFallback
         case peripheralIdentifier, host, port, isEmulator
     }
 
@@ -502,6 +526,7 @@ public struct PrinterProfile: Codable, Equatable, Hashable, Identifiable, Sendab
         shopId = try container.decode(String.self, forKey: .shopId)
         displayName = try container.decode(String.self, forKey: .displayName)
         paperWidthMm = try container.decode(Int64.self, forKey: .paperWidthMm)
+        printableDots = try container.decodeIfPresent(Int64.self, forKey: .printableDots) ?? 0
         transport = try container.decode(String.self, forKey: .transport)
         modelName = try container.decode(String.self, forKey: .modelName)
         encodingFallback = try container.decode(String.self, forKey: .encodingFallback)

@@ -3,6 +3,9 @@ import UIKit
 import CoreBluetooth
 import Network
 import os
+#if DEBUG
+import CryptoKit
+#endif
 
 /// Pipeline in: Receipt → Template → PrintService → Driver → Transport (domain-v1 mục 9).
 /// Lưu đơn trước khi tạo print job; mỗi lần in lại cùng orderId, job mới.
@@ -274,9 +277,19 @@ enum ReceiptLayout {
 }
 
 enum ReceiptTemplate {
+    /// Số ký tự mỗi dòng ở chế độ chữ gốc theo vùng in dot (font A của máy in nhiệt):
+    /// 384 dot → 32 ký tự, 512 → 38, 576 → 42.
+    static func nativeCharWidth(printDots: Int64) -> Int {
+        switch printDots {
+        case 576: return 42
+        case 512: return 38
+        default: return 32
+        }
+    }
+
     /// Dòng văn bản cho máy in native: luôn xuống dòng theo độ rộng, không cắt tiền/mã đơn.
-    static func textLines(receipt: Receipt, paperWidthMm: Int64) -> [String] {
-        let width = paperWidthMm >= 80 ? 42 : 32
+    static func textLines(receipt: Receipt, printDots: Int64) -> [String] {
+        let width = nativeCharWidth(printDots: printDots)
         func wrap(_ text: String, _ maxWidth: Int) -> [String] {
             var lines: [String] = []
             for paragraph in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -344,17 +357,23 @@ enum ReceiptTemplate {
     }
 
     /// Bitmap nhiệt: đo chữ thật theo pixel nên số tiền và dòng cuối không bị cắt ở mép phải.
-    /// Lề an toàn rộng hơn vùng in tối đa của máy in/giả lập để mép giấy lệch nhẹ cũng không mất chữ.
-    static func bitmap(receipt: Receipt, paperWidthMm: Int64) -> UIImage {
-        let width: CGFloat = paperWidthMm >= 80 ? 576 : 384
-        let metrics = ReceiptLayoutMetrics(
-            width: width, padding: paperWidthMm >= 80 ? 28 : 20,
-            titleSize: paperWidthMm >= 80 ? 28 : 23,
-            headingSize: paperWidthMm >= 80 ? 24 : 21,
-            bodySize: paperWidthMm >= 80 ? 22 : 19,
-            smallSize: paperWidthMm >= 80 ? 18 : 16,
-            qrSize: paperWidthMm >= 80 ? 280 : 220
-        )
+    /// Dựng đúng vùng in dot của hồ sơ máy (384/512/576) ở tỉ lệ 1:1; lề an toàn giữ
+    /// nội dung trong vùng in thật của đầu in để mép giấy lệch nhẹ cũng không mất chữ.
+    static func bitmap(receipt: Receipt, printDots: Int64) -> UIImage {
+        let width = CGFloat(printDots)
+        // Bảng metric theo vùng in: 384/576 giữ nguyên giá trị đã kiểm chứng, 512 nội suy giữa hai khổ.
+        let metrics: ReceiptLayoutMetrics
+        switch printDots {
+        case 576:
+            metrics = ReceiptLayoutMetrics(width: width, padding: 28, titleSize: 28, headingSize: 24,
+                                           bodySize: 22, smallSize: 18, qrSize: 280)
+        case 512:
+            metrics = ReceiptLayoutMetrics(width: width, padding: 24, titleSize: 26, headingSize: 23,
+                                           bodySize: 21, smallSize: 17, qrSize: 250)
+        default:
+            metrics = ReceiptLayoutMetrics(width: width, padding: 20, titleSize: 23, headingSize: 21,
+                                           bodySize: 19, smallSize: 16, qrSize: 220)
+        }
         let blocks = ReceiptLayout.blocks(receipt: receipt)
         let height = ReceiptLayout.height(blocks: blocks, metrics: metrics)
         let size = CGSize(width: width, height: height)
@@ -520,7 +539,7 @@ enum ESCPOSDriver {
         if profile.encodingFallback == "native" {
             var out = Data()
             out.append(contentsOf: initialize)
-            for line in ReceiptTemplate.textLines(receipt: receipt, paperWidthMm: profile.paperWidthMm) {
+            for line in ReceiptTemplate.textLines(receipt: receipt, printDots: profile.resolvedPrintDots) {
                 if line.contains("[Mã VietQR in kèm]"), let payload = receipt.order.vietQrPayload {
                     out.append(qrData(payload: payload))
                 } else {
@@ -532,7 +551,7 @@ enum ESCPOSDriver {
             out.append(contentsOf: cutPaper)
             return out
         }
-        return rasterData(image: ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: profile.paperWidthMm))
+        return rasterData(image: ReceiptTemplate.bitmap(receipt: receipt, printDots: profile.resolvedPrintDots))
     }
 
     /// Phiếu in thử (S23): dùng cùng layout phiếu thật, dựng như đơn ĐÃ THANH TOÁN
@@ -589,13 +608,13 @@ enum ESCPOSDriver {
                                 OrderLine(orderId: order.id, productId: nil, productNameSnapshot: "Oreo",
                                           barcodeSnapshot: "000003", unitPriceVnd: 15_000, quantity: 1, lineTotalVnd: 15_000),
                               ], isPaymentSlip: false)
-        let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: profile.paperWidthMm)
-        return fitRulerImage(base: image, paperWidthMm: profile.paperWidthMm)
+        let image = ReceiptTemplate.bitmap(receipt: receipt, printDots: profile.resolvedPrintDots)
+        return fitRulerImage(base: image, profile: profile)
     }
 
     /// Dải thước căn mép ở đầu phiếu in thử: hai vạch hai đầu trùng mép nội dung.
     /// Vạch nào bị cắt khỏi giấy thì khổ giấy đang chọn chưa khớp máy in.
-    static func fitRulerImage(base: UIImage, paperWidthMm: Int64) -> UIImage {
+    static func fitRulerImage(base: UIImage, profile: PrinterProfile) -> UIImage {
         guard let cg = base.cgImage else { return base }
         let width = CGFloat(cg.width)
         let stripHeight: CGFloat = 52
@@ -606,7 +625,7 @@ enum ESCPOSDriver {
             UIColor.white.setFill()
             UIRectFill(CGRect(origin: .zero, size: size))
             base.draw(at: CGPoint(x: 0, y: stripHeight))
-            let padding: CGFloat = paperWidthMm >= 80 ? 28 : 20
+            let padding: CGFloat = profile.resolvedPrintDots >= 576 ? 28 : (profile.resolvedPrintDots >= 512 ? 24 : 20)
             let lineY: CGFloat = 30
             UIColor.black.setStroke()
             let ruler = UIBezierPath()
@@ -618,9 +637,9 @@ enum ESCPOSDriver {
             ruler.addLine(to: CGPoint(x: width - padding, y: lineY + 8))
             ruler.lineWidth = 2
             ruler.stroke()
-            let label = "Khổ giấy \(paperWidthMm)mm — hai vạch phải nằm trọn trên giấy"
+            let label = "Khổ \(profile.paperWidthMm)mm · vùng in \(profile.resolvedPrintDots) dot — hai vạch phải nằm trọn trên giấy"
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: paperWidthMm >= 80 ? 17 : 15, weight: .semibold),
+                .font: UIFont.systemFont(ofSize: profile.paperWidthMm >= 80 ? 17 : 15, weight: .semibold),
                 .foregroundColor: UIColor.black,
             ]
             let labelSize = (label as NSString).size(withAttributes: attrs)
@@ -1105,12 +1124,24 @@ final class LANPrinterTransport {
             return .failure(.invalidEndpoint)
         }
         log.info("Kết nối máy in LAN \(trimmedHost, privacy: .public):\(port), gửi \(data.count) byte")
+        #if DEBUG
+        // Đối chiếu hai đầu khi test giả lập: phía nhận bắt .bin rồi so byte + SHA-256 với log này.
+        // Phải ghi rõ CryptoKit.SHA256: Keychain.swift có enum SHA256 riêng che khuất tên này.
+        var hasher = CryptoKit.SHA256()
+        hasher.update(data: data)
+        let payloadHash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        log.info("Payload in: \(data.count) byte, SHA-256 \(payloadHash, privacy: .public)")
+        #endif
         let connection = NWConnection(host: NWEndpoint.Host(trimmedHost), port: nwPort, using: .tcp)
         return await withCheckedContinuation { continuation in
             var finished = false
             // Đã bắt đầu gửi byte chưa: timeout ở pha kết nối (chưa .ready) là lỗi kết nối
             // được thử máy khác; timeout sau khi đã gửi là chưa rõ kết quả.
             var sendStarted = false
+            // Số byte đã được hệ thống nhận gửi đi. Lỗi sau khi đã gửi một phần là kết quả
+            // chưa rõ (máy có thể đã in một phần) — không được coi là lỗi trước khi gửi
+            // để tránh in lại gây trùng phiếu.
+            var bytesSent = 0
             func finish(_ result: Result<Void, PrintTransportError>) {
                 guard !finished else { return }
                 finished = true
@@ -1129,9 +1160,12 @@ final class LANPrinterTransport {
                     func sendChunk(offset: Int) {
                         guard !finished else { return }
                         if offset >= data.count {
-                            // Chờ thêm để byte cuối kịp tới máy in trước khi đóng kết nối.
+                            // contentProcessed chỉ xác nhận hệ thống đã nhận byte, chưa xác nhận
+                            // máy in đã nhận đủ. Chờ thêm theo kích thước phiếu để byte cuối
+                            // kịp tới máy in trước khi đóng kết nối (đóng sớm gây mất đuôi/rác).
+                            let graceMs = min(2_500, 400 + data.count / 32)
                             Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 600_000_000)
+                                try? await Task.sleep(nanoseconds: UInt64(graceMs) * 1_000_000)
                                 finish(.success(()))
                             }
                             return
@@ -1139,18 +1173,20 @@ final class LANPrinterTransport {
                         let end = min(offset + chunkSize, data.count)
                         connection.send(content: data.subdata(in: offset..<end), completion: .contentProcessed { error in
                             if error != nil {
-                                finish(.failure(.writeFailed))
+                                self.log.error("Gửi LAN lỗi sau \(bytesSent)/\(data.count) byte")
+                                finish(.failure(bytesSent > 0 ? .timeout : .writeFailed))
                             } else {
+                                bytesSent = end
                                 sendChunk(offset: end)
                             }
                         })
                     }
                     sendChunk(offset: 0)
                 case .failed(let error):
-                    self.log.error("Kết nối \(trimmedHost, privacy: .public):\(port) thất bại (đã gửi byte: \(sendStarted)): \(String(describing: error), privacy: .public)")
-                    finish(.failure(.connectionFailed))
+                    self.log.error("Kết nối \(trimmedHost, privacy: .public):\(port) thất bại (đã gửi \(bytesSent)/\(data.count) byte): \(String(describing: error), privacy: .public)")
+                    finish(.failure(bytesSent > 0 ? .timeout : .connectionFailed))
                 case .cancelled:
-                    finish(.failure(.connectionFailed))
+                    finish(.failure(bytesSent > 0 ? .timeout : .connectionFailed))
                 default:
                     break
                 }

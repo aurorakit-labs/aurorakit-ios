@@ -47,7 +47,11 @@ devices over the local Wi-Fi network when the user pairs them). The app
 has no analytics or advertising SDKs. The privacy policy is readable
 in-app under Settings. The Lock Screen widget shows today's revenue
 only if the user adds the widget themselves; widget data never leaves
-the device.
+the device. The optional Live Activity ("Đang bán hàng") starts only
+when the shop owner turns it on from the Home tab, updates after each
+order, and ends when the owner turns it off or the business day ends;
+amounts are marked privacy-sensitive so iOS hides them when the lock
+screen requires authentication.
 
 Permissions: Camera (barcode scanning), Bluetooth (thermal printers),
 Local Network (LAN printers and pairing staff devices in the same

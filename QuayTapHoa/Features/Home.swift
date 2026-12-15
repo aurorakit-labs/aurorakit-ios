@@ -11,6 +11,7 @@ struct HomeView: View {
     var onOpenSettings: () -> Void
     @State private var dashboardPeriod: RevenuePeriod = .day
     @State private var dashboardSummary: RevenueSummary?
+    @State private var revenuePushed = false
 
     var body: some View {
         ScrollView {
@@ -27,6 +28,12 @@ struct HomeView: View {
         .background(AppTheme.palette.appBackground)
         .navigationTitle(store.currentShop?.name ?? "Trang chủ")
         .onAppear { store.refreshDerived() }
+        .navigationDestination(isPresented: $revenuePushed) {
+            RevenueView(initialPeriod: .day, initialAnchor: Date())
+        }
+        .onChange(of: store.revenueDeepLinkRequest) { _, _ in
+            if !store.isStaff { revenuePushed = true }
+        }
     }
 
     private var header: some View {
@@ -55,6 +62,8 @@ struct HomeView: View {
 
             dashboardCard
 
+            sellingActivityCard
+
             HStack(spacing: AppTheme.space12) {
                 NavigationLink {
                     DevicesView()
@@ -79,6 +88,34 @@ struct HomeView: View {
                 shortcutLabel(title: "Đơn hàng gần đây", systemImage: "list.bullet.rectangle.fill")
             }
         }
+    }
+
+    /// Thẻ Live Activity "Đang bán hàng": chủ shop bật để xem doanh thu + biểu đồ 7 ngày
+    /// ngay trên màn hình khóa; tự kết thúc khi tắt hoặc hết ngày kinh doanh.
+    private var sellingActivityCard: some View {
+        VStack(alignment: .leading, spacing: AppTheme.space8) {
+            HStack(spacing: AppTheme.space8) {
+                Image(systemName: "lock.rectangle.stack.fill")
+                    .foregroundStyle(AppTheme.palette.primaryButton)
+                Text("Doanh thu trên màn hình khóa").font(.headline)
+                    .foregroundStyle(AppTheme.palette.textPrimary)
+                Spacer()
+                if store.sellingActivityActive {
+                    StatusBadge(text: "Đang bán hàng", systemImage: "circle.fill", color: AppTheme.palette.success)
+                }
+            }
+            Text(store.sellingActivityActive
+                 ? "Thẻ Đang bán hàng đang hiện trên màn hình khóa và tự cập nhật sau mỗi đơn. Thẻ tự tắt khi hết ngày; chạm vào thẻ để mở doanh thu."
+                 : "Bật để hiện thẻ Đang bán hàng trên màn hình khóa: doanh thu hôm nay, số đơn và biểu đồ 7 ngày, tự cập nhật sau mỗi đơn và tự tắt khi hết ngày.")
+                .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
+            SecondaryButton(title: store.sellingActivityActive ? "Tắt thẻ màn hình khóa" : "Bật thẻ màn hình khóa",
+                            systemImage: store.sellingActivityActive ? "stop.circle" : "play.circle") {
+                store.toggleSellingActivity()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardStyle()
+        .onAppear { store.refreshSellingActivityState() }
     }
 
     /// Dashboard gọn trên Trang chủ: shop đang bán được bao nhiêu, tăng/giảm ra sao.

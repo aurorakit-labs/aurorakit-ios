@@ -75,6 +75,11 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { store.scheduleAutoSync() }
         }
+        .onChange(of: store.revenueDeepLinkRequest) { _, _ in
+            // Deep link từ widget: về tab Trang chủ để HomeView đẩy màn Doanh thu.
+            selectedTab = .home
+            sidebarSelection = .home
+        }
     }
 
     private var iphoneLayout: some View {

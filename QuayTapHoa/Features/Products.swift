@@ -582,7 +582,7 @@ struct BulkImportView: View {
     var body: some View {
         Form {
             Section {
-                Text("1. Tải file mẫu, mở bằng Excel hoặc Google Sheets.\n2. Giữ nguyên dòng tiêu đề, điền sản phẩm bên dưới (giá là số nguyên VND, mã vạch giữ số 0 ở đầu).\n3. Lưu dạng CSV rồi chọn file ở đây để nhập.")
+                Text("1. Dùng mẫu Excel của app (sheet Nhập sản phẩm: nhập mã lô, tên, giá, mô tả — cột Mã để in và nhập tự sinh mã, giữ số 0 đầu) hoặc file mẫu CSV.\n2. Giữ nguyên hàng tiêu đề, điền sản phẩm bên dưới.\n3. Chọn file .xlsx hoặc .csv ở đây để xem trước rồi nhập. Toàn bộ xử lý offline.")
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.palette.textPrimary)
                 SecondaryButton(title: "Tải file mẫu (CSV)", systemImage: "arrow.down.doc") {
@@ -593,7 +593,7 @@ struct BulkImportView: View {
                         errorMessage = "Không tạo được file mẫu. Hãy thử lại."
                     }
                 }
-                SecondaryButton(title: fileName.map { "File đã chọn: \($0)" } ?? "Chọn file CSV đã điền",
+                SecondaryButton(title: fileName.map { "File đã chọn: \($0)" } ?? "Chọn file Excel/CSV đã điền",
                                 systemImage: "doc.badge.plus") {
                     showFileImporter = true
                 }
@@ -678,7 +678,7 @@ struct BulkImportView: View {
             }
         }
         .fileImporter(isPresented: $showFileImporter,
-                      allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
+                      allowedContentTypes: [.commaSeparatedText, .plainText, .text, .spreadsheet]) { result in
             handlePickedFile(result)
         }
         .sheet(item: $shareFile) { file in
@@ -702,12 +702,19 @@ struct BulkImportView: View {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             guard let data = try? Data(contentsOf: url) else {
-                errorMessage = "Không đọc được nội dung file. Hãy chọn lại file CSV."
+                errorMessage = "Không đọc được nội dung file. Hãy chọn lại file Excel hoặc CSV."
+                return
+            }
+            // XLSX là file ZIP (mở đầu PK): đọc sheet Nhập sản phẩm lấy giá trị đã tính.
+            let isXLSX = url.pathExtension.lowercased() == "xlsx"
+                || (data.count >= 2 && data[0] == 0x50 && data[1] == 0x4B)
+            if isXLSX {
+                parseResult = ProductXLSX.parse(data)
                 return
             }
             let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16)
             guard let text else {
-                errorMessage = "File không đọc được dạng chữ. Hãy lưu lại dạng CSV UTF-8 rồi chọn lại."
+                errorMessage = "File không đọc được dạng chữ. Hãy lưu lại dạng CSV UTF-8 hoặc dùng mẫu Excel rồi chọn lại."
                 return
             }
             parseResult = ProductCSV.parse(text)

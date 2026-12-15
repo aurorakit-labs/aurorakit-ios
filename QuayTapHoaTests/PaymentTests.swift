@@ -119,10 +119,10 @@ final class PaymentTests: XCTestCase {
                                                 productNameSnapshot: "Xịt tóc ướt loại đặc biệt dung tích lớn",
                                                 barcodeSnapshot: "000009", unitPriceVnd: 1_000_000,
                                                 quantity: 1, lineTotalVnd: 1_000_000)])
-        for width in [Int64(58), Int64(80)] {
-            let lines = ReceiptTemplate.textLines(receipt: receipt, paperWidthMm: width)
-            let limit = width >= 80 ? 42 : 32
-            XCTAssertTrue(lines.allSatisfy { $0.count <= limit }, "Có dòng vượt khổ giấy \(width)mm: \(lines.filter { $0.count > limit })")
+        for dots in [Int64(384), Int64(512), Int64(576)] {
+            let lines = ReceiptTemplate.textLines(receipt: receipt, printDots: dots)
+            let limit = ReceiptTemplate.nativeCharWidth(printDots: dots)
+            XCTAssertTrue(lines.allSatisfy { $0.count <= limit }, "Có dòng vượt vùng in \(dots) dot: \(lines.filter { $0.count > limit })")
             XCTAssertTrue(lines.contains { $0.contains("1.000.000 đ") })
             XCTAssertTrue(lines.contains { $0.contains(code) })
         }
@@ -142,8 +142,9 @@ final class PaymentTests: XCTestCase {
                               lines: [OrderLine(orderId: order.id, productId: "p1",
                                                 productNameSnapshot: "Mì Hảo Hảo", barcodeSnapshot: "000001",
                                                 unitPriceVnd: 4_500, quantity: 5, lineTotalVnd: 22_500)])
-        XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 80).cgImage?.width, 576)
-        XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: 58).cgImage?.width, 384)
+        XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, printDots: 576).cgImage?.width, 576)
+        XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, printDots: 512).cgImage?.width, 512)
+        XCTAssertEqual(ReceiptTemplate.bitmap(receipt: receipt, printDots: 384).cgImage?.width, 384)
     }
 
     /// Ảnh mẫu có vạch cột dọc ở mép nội dung + vạch ngang giữa ảnh để bắt lỗi xé dòng/lệch cột.
@@ -258,24 +259,24 @@ final class PaymentTests: XCTestCase {
     /// không byte thừa (ký tự rác), không lệnh mở ngăn kéo (ESC p),
     /// mỗi khối GS v 0 <= 128 dòng và payload đúng x*y.
     func testRasterStreamStrictParseAndNoDrawerCommand() {
-        for paperWidthMm: Int64 in [58, 80] {
-            let image = ReceiptTemplate.bitmap(receipt: sampleReceipt(), paperWidthMm: paperWidthMm)
+        for printDots: Int64 in [384, 512, 576] {
+            let image = ReceiptTemplate.bitmap(receipt: sampleReceipt(), printDots: printDots)
             let data = ESCPOSDriver.rasterData(image: image)
             let bytes = [UInt8](data)
             for i in 0..<(bytes.count - 1) {
                 XCTAssertFalse(bytes[i] == 0x1B && bytes[i + 1] == 0x70,
-                               "Stream chứa lệnh mở ngăn kéo ESC p ở khổ \(paperWidthMm)mm")
+                               "Stream chứa lệnh mở ngăn kéo ESC p ở vùng in \(printDots) dot")
             }
             var i = 0
             func expect(_ seq: [UInt8], _ what: String) {
                 XCTAssertEqual(Array(bytes[i..<min(bytes.count, i + seq.count)]), seq,
-                               "Thiếu \(what) tại offset \(i), khổ \(paperWidthMm)mm")
+                               "Thiếu \(what) tại offset \(i), vùng in \(printDots) dot")
                 i += seq.count
             }
             expect([0x1B, 0x40], "ESC @")
             expect([0x1D, 0x50, 203, 203], "GS P")
             expect([0x1D, 0x4C, 0x00, 0x00], "GS L")
-            let width = paperWidthMm >= 80 ? 576 : 384
+            let width = Int(printDots)
             expect([0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)], "GS W")
             var totalRows = 0
             while i + 8 <= bytes.count, bytes[i] == 0x1D, bytes[i + 1] == 0x76, bytes[i + 2] == 0x30 {
@@ -335,9 +336,9 @@ final class PaymentTests: XCTestCase {
     /// và layout vừa vùng in ở cả K58 (384 dot) lẫn K80 (576 dot).
     func testVietnameseDiacriticsReachRasterAndLayoutFitsBothWidths() {
         let receipt = sampleReceipt()
-        for paperWidthMm: Int64 in [58, 80] {
-            let image = ReceiptTemplate.bitmap(receipt: receipt, paperWidthMm: paperWidthMm)
-            XCTAssertEqual(Int(image.size.width), paperWidthMm >= 80 ? 576 : 384)
+        for printDots: Int64 in [384, 512, 576] {
+            let image = ReceiptTemplate.bitmap(receipt: receipt, printDots: printDots)
+            XCTAssertEqual(Int(image.size.width), Int(printDots))
             let payload = decodeRasterBlocks(ESCPOSDriver.rasterData(image: image)).flatMap { $0.payload }
             XCTAssertFalse(payload.isEmpty)
 
@@ -350,14 +351,14 @@ final class PaymentTests: XCTestCase {
                 return copy
             }
             let strippedPayload = decodeRasterBlocks(
-                ESCPOSDriver.rasterData(image: ReceiptTemplate.bitmap(receipt: stripped, paperWidthMm: paperWidthMm))
+                ESCPOSDriver.rasterData(image: ReceiptTemplate.bitmap(receipt: stripped, printDots: printDots))
             ).flatMap { $0.payload }
             var differingBytes = 0
             for idx in 0..<min(payload.count, strippedPayload.count) where payload[idx] != strippedPayload[idx] {
                 differingBytes += 1
             }
             XCTAssertGreaterThan(differingBytes, 100,
-                                 "Raster phiếu có dấu phải khác phiếu bỏ dấu ở khổ \(paperWidthMm)mm")
+                                 "Raster phiếu có dấu phải khác phiếu bỏ dấu ở vùng in \(printDots) dot")
         }
     }
 

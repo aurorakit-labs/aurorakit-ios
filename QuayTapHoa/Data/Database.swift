@@ -302,6 +302,12 @@ public struct AppDatabase {
                 t.add(column: "yesterdaySameTimeRevenueVnd", .integer).notNull().defaults(to: 0)
             }
         }
+        migrator.registerMigration("v7") { db in
+            // Vùng in theo dot tách khỏi khổ giấy (K80 có đầu in 576 hoặc 512 dot). 0 = tự theo khổ giấy.
+            try db.alter(table: "printer_profile") { t in
+                t.add(column: "printableDots", .integer).notNull().defaults(to: 0)
+            }
+        }
         return migrator
     }
 }
@@ -580,6 +586,7 @@ struct PrinterProfileRecord: Codable, FetchableRecord, PersistableRecord {
     var shopId: String
     var displayName: String
     var paperWidthMm: Int64
+    var printableDots: Int64
     var transport: String
     var modelName: String
     var encodingFallback: String
@@ -589,11 +596,13 @@ struct PrinterProfileRecord: Codable, FetchableRecord, PersistableRecord {
     var isEmulator: Bool
     init(_ p: PrinterProfile) {
         id = p.id; shopId = p.shopId; displayName = p.displayName; paperWidthMm = p.paperWidthMm
+        printableDots = p.printableDots
         transport = p.transport; modelName = p.modelName; encodingFallback = p.encodingFallback
         peripheralIdentifier = p.peripheralIdentifier; host = p.host; port = p.port; isEmulator = p.isEmulator
     }
     var domain: PrinterProfile {
         PrinterProfile(id: id, shopId: shopId, displayName: displayName, paperWidthMm: paperWidthMm,
+                       printableDots: printableDots,
                        transport: transport, modelName: modelName, encodingFallback: encodingFallback,
                        peripheralIdentifier: peripheralIdentifier, host: host, port: port, isEmulator: isEmulator)
     }
