@@ -225,14 +225,14 @@ final class ImportExportTests: XCTestCase {
 
     func testNativeTextLinesCarryPaidAndCancelledStamps() {
         let paid = ReceiptTemplate.textLines(receipt: makeReceipt(status: .paid, isPaymentSlip: false),
-                                             paperWidthMm: 80)
+                                             printDots: 576)
         XCTAssertTrue(paid.contains { $0.contains("*** ĐÃ THANH TOÁN ***") }, "\(paid)")
         let cancelled = ReceiptTemplate.textLines(receipt: makeReceipt(status: .cancelled, isPaymentSlip: false),
-                                                  paperWidthMm: 58)
+                                                  printDots: 384)
         XCTAssertTrue(cancelled.contains { $0.contains("*** ĐÃ HỦY ***") }, "\(cancelled)")
         // Phiếu thanh toán chưa thanh toán không đóng dấu (nơi đó in QR).
         let slip = ReceiptTemplate.textLines(receipt: makeReceipt(status: .paid, isPaymentSlip: true),
-                                             paperWidthMm: 80)
+                                             printDots: 576)
         XCTAssertFalse(slip.contains { $0.contains("*** ĐÃ THANH TOÁN ***") })
     }
 
