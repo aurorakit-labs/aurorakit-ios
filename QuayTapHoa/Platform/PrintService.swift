@@ -1126,7 +1126,8 @@ final class LANPrinterTransport {
         log.info("Kết nối máy in LAN \(trimmedHost, privacy: .public):\(port), gửi \(data.count) byte")
         #if DEBUG
         // Đối chiếu hai đầu khi test giả lập: phía nhận bắt .bin rồi so byte + SHA-256 với log này.
-        var hasher = SHA256()
+        // Phải ghi rõ CryptoKit.SHA256: Keychain.swift có enum SHA256 riêng che khuất tên này.
+        var hasher = CryptoKit.SHA256()
         hasher.update(data: data)
         let payloadHash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         log.info("Payload in: \(data.count) byte, SHA-256 \(payloadHash, privacy: .public)")
