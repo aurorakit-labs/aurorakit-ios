@@ -270,13 +270,13 @@ final class PaymentTests: XCTestCase {
             var i = 0
             func expect(_ seq: [UInt8], _ what: String) {
                 XCTAssertEqual(Array(bytes[i..<min(bytes.count, i + seq.count)]), seq,
-                               "Thiếu \(what) tại offset \(i), khổ \(paperWidthMm)mm")
+                               "Thiếu \(what) tại offset \(i), vùng in \(printDots) dot")
                 i += seq.count
             }
             expect([0x1B, 0x40], "ESC @")
             expect([0x1D, 0x50, 203, 203], "GS P")
             expect([0x1D, 0x4C, 0x00, 0x00], "GS L")
-            let width = paperWidthMm >= 80 ? 576 : 384
+            let width = Int(printDots)
             expect([0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)], "GS W")
             var totalRows = 0
             while i + 8 <= bytes.count, bytes[i] == 0x1D, bytes[i + 1] == 0x76, bytes[i + 2] == 0x30 {
