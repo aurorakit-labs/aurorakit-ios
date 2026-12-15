@@ -108,7 +108,12 @@ public enum ProductXLSX {
 
     private static func findHeader(_ cells: [Int: [Int: Cell]]) -> Header? {
         func normalize(_ raw: String) -> String {
-            raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            // folding diacriticInsensitive không tách được "đ" (chữ cái riêng, không phải d + dấu)
+            // nên thay thủ công đ→d, nếu không cột "Mã để in và nhập" không khớp "ma de in va nhap"
+            // và hàng tiêu đề của mẫu Excel bị coi là không hợp lệ (lỗi CI PR #14).
+            raw.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+                .lowercased()
+                .replacingOccurrences(of: "đ", with: "d")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         for row in cells.keys.sorted() where row <= 30 {
