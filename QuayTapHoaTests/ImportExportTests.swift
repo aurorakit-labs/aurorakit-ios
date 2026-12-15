@@ -262,7 +262,8 @@ final class ImportExportTests: XCTestCase {
     }
 
     func testInferredPaperWidth() {
-        XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "XP-Q200", transport: "lan"), 58)
+        // XP-Q200 là máy 80mm (sửa ở đợt 15/12; kỳ vọng cũ 58 khiến CI PR #14 fail).
+        XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "XP-Q200", transport: "lan"), 80)
         XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "XP-80C", transport: "lan"), 80)
         XCTAssertEqual(PrinterProfile.inferredPaperWidthMm(name: "POS-58", transport: "ble"), 58)
         // POS-580 là máy 58mm dù tên chứa dãy "80".

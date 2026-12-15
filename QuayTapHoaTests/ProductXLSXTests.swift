@@ -12,6 +12,12 @@ final class ProductXLSXTests: XCTestCase {
         let result = ProductXLSX.parse(fixtureData())
         XCTAssertTrue(result.headerValid, "\(result.errors)")
         XCTAssertEqual(result.rows.count, 3, "\(result.errors)")
+        // Chặn truy cập rows[0] khi parse lỗi: crash Index out of range từng làm sập
+        // cả tiến trình test trên CI (PR #14), che mất các test còn lại.
+        guard result.rows.count == 3 else {
+            XCTFail("Kỳ vọng 3 dòng sản phẩm, nhận \(result.rows.count): \(result.errors)")
+            return
+        }
         XCTAssertEqual(result.rows[0].barcode, "000001", "Mã có sẵn được ưu tiên và giữ số 0 đầu")
         XCTAssertEqual(result.rows[0].name, "Mì Hảo Hảo tôm chua cay")
         XCTAssertEqual(result.rows[0].priceVnd, 4_500)
