@@ -620,6 +620,35 @@ final class AppStore {
                                         fromBusinessDate: fromBusinessDate, toBusinessDate: toBusinessDate)
     }
 
+    // MARK: - Live Activity "Đang bán hàng" (chủ shop chủ động bật/tắt)
+
+    /// Live Activity đang chạy cho shop hiện tại hay không (đồng bộ khi mở Trang chủ).
+    var sellingActivityActive = false
+
+    func refreshSellingActivityState() {
+        sellingActivityActive = SellingActivityManager.activeActivity?.attributes.shopId == currentShop?.id
+            && SellingActivityManager.isActive
+    }
+
+    /// Bật/tắt thẻ "Đang bán hàng" trên màn hình khóa. Chỉ chủ quầy (nhân viên không thấy doanh thu).
+    func toggleSellingActivity() {
+        guard !isStaff, let shop = currentShop else { return }
+        if SellingActivityManager.isActive {
+            SellingActivityManager.endAll()
+            sellingActivityActive = false
+            return
+        }
+        guard let snapshot = try? repo.widgetSnapshot(shopId: shop.id) else {
+            errorMessage = "Chưa có dữ liệu doanh thu để hiện trên màn hình khóa."
+            return
+        }
+        if SellingActivityManager.start(snapshot: snapshot, timezoneId: shop.timezone) {
+            sellingActivityActive = true
+        } else {
+            errorMessage = "iPhone chưa cho phép Live Activity. Mở Cài đặt > Quầy Tạp Hóa > Live Activities rồi bật lại."
+        }
+    }
+
     // MARK: - Deep link widget
 
     /// Bộ đếm yêu cầu mở màn Doanh thu từ widget (RootView/HomeView quan sát để điều hướng).
