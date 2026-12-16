@@ -489,3 +489,16 @@ final class FixtureTests: XCTestCase {
         }
     }
 }
+
+/// Định dạng tiền gọn cho widget/Lock Screen: hàng tỷ và số đơn lớn phải ngắn
+/// để không bị cắt trong ô accessoryRectangular.
+final class MoneyCompactTests: XCTestCase {
+    func testCompactBillionsAndLargeAmounts() {
+        XCTAssertEqual(Money.compact(0), "0 đ")
+        XCTAssertEqual(Money.compact(57_500), "57.500 đ")
+        XCTAssertEqual(Money.compact(6_000_000), "6 tr")
+        XCTAssertEqual(Money.compact(1_250_000_000), "1,3 tỷ")
+        XCTAssertEqual(Money.compact(12_000_000_000), "12 tỷ")
+        XCTAssertLessThanOrEqual(Money.compact(999_999_999_999).count, 12)
+    }
+}
