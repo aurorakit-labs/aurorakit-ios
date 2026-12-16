@@ -127,6 +127,14 @@ final class AppStore {
         }
     }
 
+    /// Ghi snapshot widget cho shop hiện tại. Gọi khi chọn/đổi shop và khi khởi
+    /// động: widget thường tự có dữ liệu ngay khi người dùng thêm từ thư viện
+    /// iOS, không cần bán hàng hay bấm Set up trong app trước.
+    func writeWidgetSnapshot() {
+        guard let shop = currentShop, let snapshot = try? repo.widgetSnapshot(shopId: shop.id) else { return }
+        WidgetSnapshotWriter.write(snapshot)
+    }
+
     func selectShop(_ shop: Shop) {
         currentShop = shop
         if let pairedId = KeychainStore.get(KeychainStore.pairedShopIdKey), pairedId == shop.id {
@@ -141,6 +149,7 @@ final class AppStore {
         reloadCart()
         reloadProducts()
         refreshDerived()
+        writeWidgetSnapshot()
         scheduleAutoSync()
     }
 
