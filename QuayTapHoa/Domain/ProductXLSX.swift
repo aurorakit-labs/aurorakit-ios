@@ -223,6 +223,15 @@ struct ZipArchive {
 
 // MARK: - XML parsers (workbook, rels, sharedStrings, sheet)
 
+/// Tên thẻ không kèm tiền tố namespace: file Excel thật (mẫu đóng gói) dùng
+/// tiền tố "x:" (<x:sheet>, <x:c>…) trong khi file do Excel lưu thường dùng
+/// namespace mặc định (<sheet>, <c>). XMLParser không xử lý namespace trả về
+/// nguyên tên có tiền tố, nên phải bỏ tiền tố trước khi khớp — thiếu bước này
+/// bộ đọc coi file mẫu thật là "không đọc được cấu trúc" (CI PR #15).
+private func localElementName(_ elementName: String) -> String {
+    elementName.split(separator: ":").last.map(String.init) ?? elementName
+}
+
 private enum WorkbookParser {
     static func parse(_ data: Data) -> [(name: String, relId: String)]? {
         let delegate = Delegate()
@@ -236,8 +245,10 @@ private enum WorkbookParser {
         var sheets: [(name: String, relId: String)] = []
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-            guard elementName == "sheet", let name = attributeDict["name"] else { return }
-            let relId = attributeDict["r:id"] ?? attributeDict["id"] ?? ""
+            guard localElementName(elementName) == "sheet", let name = attributeDict["name"] else { return }
+            // Thuộc tính quan hệ có thể mang tiền tố khác "r:" tùy trình sinh file.
+            let relId = attributeDict.first(where: { $0.key.hasSuffix(":id") })?.value
+                ?? attributeDict["id"] ?? ""
             sheets.append((name, relId))
         }
     }
@@ -256,7 +267,7 @@ private enum RelsParser {
         var targets: [String: String] = [:]
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-            guard elementName == "Relationship", let id = attributeDict["Id"], let target = attributeDict["Target"] else { return }
+            guard localElementName(elementName) == "Relationship", let id = attributeDict["Id"], let target = attributeDict["Target"] else { return }
             targets[id] = target
         }
     }
@@ -277,16 +288,18 @@ private enum SharedStringsParser {
         private var inText = false
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-            if elementName == "si" { current = "" }
-            if elementName == "t" { inText = true }
+            let local = localElementName(elementName)
+            if local == "si" { current = "" }
+            if local == "t" { inText = true }
         }
         func parser(_ parser: XMLParser, foundCharacters string: String) {
             if inText { current? += string }
         }
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?) {
-            if elementName == "t" { inText = false }
-            if elementName == "si", let current {
+            let local = localElementName(elementName)
+            if local == "t" { inText = false }
+            if local == "si", let current {
                 strings.append(current)
                 self.current = nil
             }
@@ -318,7 +331,7 @@ private enum SheetParser {
 
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-            switch elementName {
+            switch localElementName(elementName) {
             case "c":
                 currentRef = attributeDict["r"]
                 currentType = attributeDict["t"]
@@ -344,7 +357,7 @@ private enum SheetParser {
 
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?) {
-            switch elementName {
+            switch localElementName(elementName) {
             case "v":
                 inValue = false
             case "t":
