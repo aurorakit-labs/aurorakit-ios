@@ -74,3 +74,6 @@ app vài giờ (dấu "cũ").
 - Preview bổ sung: Lock Screen ẩn số tiền, thẻ lớn có dữ liệu, thẻ lớn
   chưa có đơn + ẩn tiền. Nghiệm thu máy thật: iPhone cỡ nhỏ, tên shop
   dài, số tiền lớn, chưa có đơn, ẩn tiền, chạm widget mở đúng shop.
+
+
+- Snapshot widget được ghi ngay khi mở app/chọn shop (không chờ bán hàng): widget thường tự có dữ liệu khi thêm từ thư viện iOS. Ô Lock Screen nhỏ bỏ chip phần trăm và giờ cập nhật, ưu tiên số tiền + số đơn; dữ liệu cũ hơn 2 giờ ghi "· cũ" sau số đơn.

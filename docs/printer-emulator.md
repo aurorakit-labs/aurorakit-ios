@@ -58,3 +58,13 @@ TCP chia nhỏ từng byte không ảnh hưởng; cắt đuôi stream ở 80% t�
 giấy từ tên máy (XP-Q200 bị xếp nhầm 58mm) cộng quét lại tạo hồ sơ mới — đã sửa trong app:
 XP-Q200 suy 80mm, quét lại máy đã lưu mở đúng hồ sơ đã lưu, vùng in dot (384/512/576)
 chọn riêng ở màn cấu hình.
+
+## Đợt 16/12: in ra giấy nhưng ký tự rác — truy vết bằng dữ liệu
+
+Tái hiện bằng `escpos-repro/repro4.py` (payload gương đúng encoder Swift, bắt .bin qua TCP cổng 19100, giải mã độc lập):
+
+- Đường LAN: byte hai đầu khớp tuyệt đối ở K58-384 (43.285B, `f04b07ddda54`), K80-512 (57.685B, `505a46c67959`), K80-576 (64.885B, `d89338f1cbf8`); decoder đầy đủ dựng lại đủ phiếu 900 dòng — encoder và transport LAN đúng.
+- Decoder tối thiểu kiểu simulator (chỉ biết ESC @, GS v 0, ESC d, GS V): stream cũ chứa GS P/GS L/GS W làm lọt 6 byte tham số (`cb cb 00 00 40 02`) vào luồng dữ liệu. Stream tối thiểu mới (ESC @ + GS v 0 + ESC d + GS V) lọt 0 byte.
+- BLE ghi ồ ạt chunk 180 byte không chờ sẵn sàng: ở MTU hiệu dụng 20 byte, máy in chỉ nhận 7.220/64.885 byte — stream vỡ đồng bộ ngay từ khối đầu, in ký tự rác. Đây là nguyên nhân gốc chính cho máy in BLE.
+
+Cách sửa: BLE ghi theo `maximumWriteValueLength` của peripheral, withResponse chờ `didWriteValueFor` từng chunk, withoutResponse chờ `canSendWriteWithoutResponse`/`peripheralIsReady` và chờ xả hàng đợi trước khi ngắt kết nối; hẹn giờ kẹt 20 giây không tiến triển thay cho trần 15 giây của pha kết nối. Stream raster bỏ GS P/GS L/GS W (chỉ lặp lại mặc định máy in; chiều rộng raster đã nằm trong header GS v 0).
