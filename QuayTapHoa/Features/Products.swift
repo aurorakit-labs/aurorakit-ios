@@ -585,7 +585,14 @@ struct BulkImportView: View {
                 Text("1. Dùng mẫu Excel của app (sheet Nhập sản phẩm: nhập mã lô, tên, giá, mô tả — cột Mã để in và nhập tự sinh mã, giữ số 0 đầu) hoặc file mẫu CSV.\n2. Giữ nguyên hàng tiêu đề, điền sản phẩm bên dưới.\n3. Chọn file .xlsx hoặc .csv ở đây để xem trước rồi nhập. Toàn bộ xử lý offline.")
                     .font(.subheadline)
                     .foregroundStyle(AppTheme.palette.textPrimary)
-                SecondaryButton(title: "Tải file mẫu (CSV)", systemImage: "arrow.down.doc") {
+                PrimaryButton(title: "Tải mẫu Excel", systemImage: "arrow.down.doc") {
+                    if let url = Bundle.main.url(forResource: "Mau-Nhap-San-Pham-va-Tem-In", withExtension: "xlsx") {
+                        shareFile = ShareableFile(url: url)
+                    } else {
+                        errorMessage = "Không tìm thấy file mẫu Excel trong app. Hãy thử lại hoặc dùng mẫu CSV."
+                    }
+                }
+                SecondaryButton(title: "Tải mẫu CSV (cũ)", systemImage: "doc.text") {
                     let data = Data(ProductCSV.templateText.utf8)
                     if let url = ShareFileWriter.write(data, fileName: "mau-nhap-san-pham.csv") {
                         shareFile = ShareableFile(url: url)

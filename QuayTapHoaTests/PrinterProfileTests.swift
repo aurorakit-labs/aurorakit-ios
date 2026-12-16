@@ -122,3 +122,28 @@ final class ManagedBuffer {
         }
     }
 }
+
+/// Hồi quy lỗi in ký tự rác qua BLE (16/12): ghi ồ ạt chunk 180 byte vượt MTU
+/// làm mất byte giữa luồng. Kế hoạch chunk phải tôn trọng độ dài ghi tối đa
+/// của peripheral và phủ kín payload đúng thứ tự, không thừa/thiếu byte.
+final class BLEChunkPlanTests: XCTestCase {
+    func testChunkRangesRespectMTUAndCoverPayload() {
+        for (total, mtu) in [(64_885, 20), (64_885, 185), (43_285, 512), (1, 20), (180, 180), (181, 180)] {
+            let ranges = BLEPrinterTransport.bleChunkRanges(totalBytes: total, maxWriteLength: mtu)
+            XCTAssertFalse(ranges.isEmpty, "total=\(total) mtu=\(mtu)")
+            XCTAssertEqual(ranges.first?.lowerBound, 0)
+            XCTAssertEqual(ranges.last?.upperBound, total)
+            for range in ranges {
+                XCTAssertLessThanOrEqual(range.count, mtu, "Chunk vượt MTU: total=\(total) mtu=\(mtu)")
+                XCTAssertGreaterThan(range.count, 0)
+            }
+            for (a, b) in zip(ranges, ranges.dropFirst()) {
+                XCTAssertEqual(a.upperBound, b.lowerBound, "Chunk phải nối tiếp không hở/chồng")
+            }
+            XCTAssertEqual(ranges.reduce(0) { $0 + $1.count }, total)
+        }
+        XCTAssertTrue(BLEPrinterTransport.bleChunkRanges(totalBytes: 0, maxWriteLength: 20).isEmpty)
+        // MTU không hợp lệ (0/âm) không được gây vòng lặp vô hạn hay chunk rỗng.
+        XCTAssertEqual(BLEPrinterTransport.bleChunkRanges(totalBytes: 3, maxWriteLength: 0).count, 3)
+    }
+}

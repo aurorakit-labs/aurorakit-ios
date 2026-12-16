@@ -22,6 +22,11 @@ struct WidgetSnapshotData: Codable {
     /// true khi snapshot có trường so sánh cùng thời điểm (kể cả khi giá trị bằng 0 lúc sáng sớm).
     var hasSameTimeBase: Bool = false
 
+    /// Dữ liệu cũ hơn 2 giờ (cùng ngưỡng với nhãn giờ cập nhật ở thẻ lớn).
+    var isStale: Bool {
+        updatedAtUtc > 0 && Date().timeIntervalSince1970 - Double(updatedAtUtc) / 1000 > 2 * 3600
+    }
+
     private enum CodingKeys: String, CodingKey {
         case shopId, shopName, businessDate, revenueVnd, orderCount, updatedAtUtc
         case dailyRevenues, dailyOrderCounts, topProductName, topProductQuantity
@@ -425,6 +430,9 @@ struct RevenueWidgetView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading))
         }
+        // Ô Lock Screen nhỏ ưu tiên số tiền + số đơn: bỏ chip phần trăm và giờ
+        // cập nhật (chi tiết phụ) để số liệu không bị cắt trên iPhone nhỏ, tiền
+        // hàng tỷ hay số đơn lớn. Tên shop dài bị cắt đuôi trước số liệu.
         return AnyView(VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
                 Image(systemName: "storefront.fill").font(.caption2)
@@ -432,32 +440,18 @@ struct RevenueWidgetView: View {
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer(minLength: 4)
-                if let change = snapshot.changePercent {
-                    Label("\(abs(change))%", systemImage: change >= 0 ? "arrow.up.right" : "arrow.down.right")
-                        .font(.caption2.bold())
-                        .lineLimit(1)
-                        .fixedSize()
-                }
             }
             Text(formatVNDCompact(snapshot.revenueVnd))
-                .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
                 .lineLimit(1)
-                .minimumScaleFactor(0.4)
-                .layoutPriority(1)
+                .minimumScaleFactor(0.45)
+                .layoutPriority(2)
                 .widgetAccentable()
-            HStack(spacing: 5) {
-                Text("\(snapshot.orderCount) đơn hôm nay")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                    .layoutPriority(1)
-                Spacer(minLength: 4)
-                Text(updatedText(snapshot.updatedAtUtc))
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
+            Text("\(snapshot.orderCount) đơn hôm nay\(snapshot.isStale ? " · cũ" : "")")
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .layoutPriority(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading))
     }

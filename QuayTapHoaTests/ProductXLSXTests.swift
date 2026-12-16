@@ -44,3 +44,48 @@ final class ProductXLSXTests: XCTestCase {
         XCTAssertFalse(zeros.isEmpty)
     }
 }
+
+/// Mẫu Excel đóng gói trong app: nút "Tải mẫu Excel" phải xuất đúng file gốc
+/// (giữ công thức sinh mã, cột Mã để in và nhập, tab Tem in), và trọn luồng
+/// tải mẫu → nhập lại app → quét tem ra đúng mã đã lưu.
+final class BundledExcelTemplateTests: XCTestCase {
+    func testBundledTemplateExistsAndParses() throws {
+        let url = try XCTUnwrap(
+            Bundle.main.url(forResource: "Mau-Nhap-San-Pham-va-Tem-In", withExtension: "xlsx"),
+            "Thiếu file mẫu Excel trong app bundle — nút Tải mẫu Excel sẽ lỗi")
+        let data = try Data(contentsOf: url)
+        XCTAssertGreaterThan(data.count, 10_000, "File mẫu quá nhỏ, có thể đã bị thay bằng file rỗng/CSV")
+        let result = ProductXLSX.parse(data)
+        XCTAssertTrue(result.headerValid, "\(result.errors)")
+        XCTAssertTrue(result.rows.contains { $0.barcode == "000001" }, "Mẫu phải giữ mã có sẵn 000001: \(result.rows)")
+        XCTAssertTrue(result.rows.contains { $0.barcode == "000021000002" }, "Mẫu phải giữ mã tự sinh 000021000002: \(result.rows)")
+    }
+
+    func testBundledTemplateFullFlowImportAndLabelScanBack() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "Mau-Nhap-San-Pham-va-Tem-In", withExtension: "xlsx"))
+        let parsed = ProductXLSX.parse(try Data(contentsOf: url))
+        XCTAssertTrue(parsed.headerValid, "\(parsed.errors)")
+        XCTAssertFalse(parsed.rows.isEmpty, "\(parsed.errors)")
+
+        let repo = StoreRepository(db: try AppDatabase(inMemory: true))
+        let shop = try repo.createShop(name: "Tạp hóa Test")
+        let outcome = try repo.bulkImportProducts(shopId: shop.id, rows: parsed.rows, updateExisting: false)
+        XCTAssertEqual(outcome.added, parsed.rows.count, "Nhập mẫu đóng gói phải thêm đủ sản phẩm")
+
+        // Quét tem: mã Code 128 sinh từ mã đã lưu phải giải mã ngược về đúng mã.
+        for row in parsed.rows {
+            let barcode = try XCTUnwrap(row.barcode)
+            let storedList = try repo.products(shopId: shop.id)
+            let stored = try XCTUnwrap(storedList.first(where: { $0.barcode == barcode }),
+                                       "Không tìm thấy sản phẩm theo mã \(barcode) sau nhập")
+            XCTAssertEqual(stored.barcode, barcode)
+            let modules = try Code128.modules(for: barcode)
+            XCTAssertFalse(modules.isEmpty)
+        }
+
+        // Nhập lại lần hai không bật cập nhật: trùng mã phải bị bỏ qua, không nhân đôi.
+        let again = try repo.bulkImportProducts(shopId: shop.id, rows: parsed.rows, updateExisting: false)
+        XCTAssertEqual(again.added, 0)
+        XCTAssertEqual(again.skipped.count, parsed.rows.count)
+    }
+}

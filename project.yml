@@ -25,6 +25,11 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: QuayTapHoa
+        excludes:
+          - "Resources/Mau-Nhap-San-Pham-va-Tem-In.xlsx"
+      # Mẫu Excel nhập sản phẩm + tem in đóng gói nguyên file vào app (nút Tải mẫu Excel).
+      - path: QuayTapHoa/Resources/Mau-Nhap-San-Pham-va-Tem-In.xlsx
+        buildPhase: resources
       # Live Activity attributes dùng chung app + widget extension.
       - path: Shared
     settings:

@@ -189,14 +189,10 @@ final class PaymentTests: XCTestCase {
             let image = rasterPatternImage(width: width, height: height)
             let data = ESCPOSDriver.rasterData(image: image)
             let bytes = [UInt8](data)
-            // GS P 203 203, GS L 0 0, GS W <width dot> phải xuất hiện trước khối raster đầu tiên.
-            func contains(_ seq: [UInt8]) -> Bool {
-                guard bytes.count >= seq.count else { return false }
-                return (0...(bytes.count - seq.count)).contains { Array(bytes[$0..<($0 + seq.count)]) == seq }
-            }
-            XCTAssertTrue(contains([0x1D, 0x50, 203, 203]), "Thiếu GS P ở khổ \(width)")
-            XCTAssertTrue(contains([0x1D, 0x4C, 0x00, 0x00]), "Thiếu GS L ở khổ \(width)")
-            XCTAssertTrue(contains([0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)]), "Thiếu GS W ở khổ \(width)")
+            // Stream tối thiểu: không GS P/GS L/GS W (byte tham số của lệnh lạ
+            // lọt vào luồng dữ liệu của bộ giải mã tối thiểu gây ký tự rác).
+            XCTAssertEqual(Array(bytes[0..<2]), [0x1B, 0x40], "Stream phải mở đầu bằng ESC @ ở khổ \(width)")
+            XCTAssertEqual(Array(bytes[2..<5]), [0x1D, 0x76, 0x30], "Khối raster phải ngay sau ESC @ ở khổ \(width)")
 
             let blocks = decodeRasterBlocks(data)
             XCTAssertEqual(blocks.count, 5, "600 dòng phải chia 5 khối 128 dòng ở khổ \(width)")
@@ -274,10 +270,7 @@ final class PaymentTests: XCTestCase {
                 i += seq.count
             }
             expect([0x1B, 0x40], "ESC @")
-            expect([0x1D, 0x50, 203, 203], "GS P")
-            expect([0x1D, 0x4C, 0x00, 0x00], "GS L")
             let width = Int(printDots)
-            expect([0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)], "GS W")
             var totalRows = 0
             while i + 8 <= bytes.count, bytes[i] == 0x1D, bytes[i + 1] == 0x76, bytes[i + 2] == 0x30 {
                 let bpr = Int(bytes[i + 4]) | (Int(bytes[i + 5]) << 8)

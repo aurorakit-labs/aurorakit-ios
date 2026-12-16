@@ -67,7 +67,8 @@ for needle in ("name: QuayTapHoa", "QuayTapHoaWidget", "QuayTapHoaTests",
 
 declared_sources = re.findall(r"-\s+path:\s+(\S+)", yml)
 for src in declared_sources:
-    if not os.path.isdir(os.path.join(ROOT, src)):
+    # Nguồn khai báo được là thư mục, hoặc tệp tài nguyên đóng gói riêng (buildPhase: resources).
+    if not (os.path.isdir(os.path.join(ROOT, src)) or os.path.isfile(os.path.join(ROOT, src))):
         errors.append(f"project.yml khai báo nguồn không tồn tại: {src}")
 for root in SOURCE_ROOTS:
     if root not in declared_sources:

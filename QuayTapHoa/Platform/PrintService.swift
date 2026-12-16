@@ -426,11 +426,13 @@ enum ESCPOSDriver {
     /// bỏ qua yH vẫn đọc đúng từng khối.
     static let rasterBandRows = 128
 
-    /// Mã hóa raster bitmap đơn sắc: GS v 0 theo khối.
-    /// Trước các khối: GS P đặt đơn vị chuyển động 203dpi, GS L lề trái 0 và
-    /// GS W đặt vùng in đúng bằng chiều rộng ảnh theo dot — decoder nào tôn
-    /// trọng vùng in sẽ không bọc dòng theo khổ giấy giả định (nguyên nhân
-    /// xé dòng/lệch cột/cắt mép khi khổ giấy profile lệch khổ giấy máy in).
+    /// Mã hóa raster bitmap đơn sắc: GS v 0 theo khối, stream tối thiểu
+    /// (ESC @ + GS v 0 + ESC d + GS V). Không gửi GS P/GS L/GS W: ba lệnh này
+    /// chỉ lặp lại mặc định của máy in (đơn vị 203dpi, lề 0, vùng in tối đa),
+    /// nhưng bộ giải mã/giả lập không biết chúng sẽ hiểu byte tham số thành
+    /// dữ liệu in gây ký tự rác (bằng chứng: repro4.py, decoder tối thiểu lọt
+    /// 6 byte rác với stream cũ, 0 byte với stream tối thiểu). Chiều rộng
+    /// raster nằm ngay trong header GS v 0 (xL/xH) nên máy in không cần GS W.
     static func rasterData(image: UIImage) -> Data {
         guard let cg = image.cgImage else { return Data() }
         let width = cg.width
@@ -451,9 +453,6 @@ enum ESCPOSDriver {
         #endif
         var out = Data()
         out.append(contentsOf: initialize)
-        out.append(contentsOf: [0x1D, 0x50, 203, 203]) // GS P: đơn vị chuyển động 203dpi
-        out.append(contentsOf: [0x1D, 0x4C, 0x00, 0x00]) // GS L: lề trái 0
-        out.append(contentsOf: [0x1D, 0x57, UInt8(width & 0xFF), UInt8((width >> 8) & 0xFF)]) // GS W: vùng in = rộng ảnh (dot)
         var y = 0
         while y < height {
             let rows = min(rasterBandRows, height - y)
@@ -927,6 +926,48 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     /// Đã bắt đầu ghi byte đầu tiên chưa: timeout trước mốc này là lỗi kết nối (thử máy khác được),
     /// timeout sau mốc này là chưa rõ kết quả (có thể đã in một phần).
     private var didSendBytes = false
+    /// Trạng thái ghi BLE theo nhịp: chỉ gửi chunk kế tiếp khi chunk trước đã được
+    /// xác nhận (withResponse) hoặc peripheral sẵn sàng nhận thêm (withoutResponse).
+    /// Ghi ồ ạt mọi chunk một lúc làm mất byte giữa luồng (chunk vượt MTU bị cắt,
+    /// hàng đợi withoutResponse đầy bị rớt) → máy in mất đồng bộ, in ký tự rác.
+    private var writeOffset = 0
+    private var writeType: CBCharacteristicWriteType = .withResponse
+    private var writeChunkSize = 20
+    private var isWriting = false
+    private var writeRanges: [Range<Int>] = []
+    /// withoutResponse: đã xếp hết chunk vào hàng đợi CoreBluetooth nhưng chưa
+    /// chắc byte cuối đã rời máy — chờ peripheralIsReady (hàng đợi rỗng) hoặc
+    /// hết thời gian chờ xả rồi mới kết thúc, tránh hủy kết nối làm rớt đuôi phiếu.
+    private var awaitingDrain = false
+    private var writeTimer: Task<Void, Never>?
+
+    /// Đặt lại hẹn giờ không tiến triển khi ghi: phiếu dài ở MTU nhỏ cần hơn
+    /// 15 giây của pha kết nối; chỉ coi là kẹt khi 20 giây không chunk nào qua.
+    private func resetWriteTimer() {
+        writeTimer?.cancel()
+        writeTimer = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard let self, self.isWriting else { return }
+            self.isWriting = false
+            self.finish(.failure(self.didSendBytes ? .timeout : .writeFailed))
+        }
+    }
+
+    /// Chia payload thành các khoảng ghi BLE: mỗi khoảng không vượt quá độ dài
+    /// ghi tối đa của peripheral, phủ kín payload đúng một lần, theo thứ tự.
+    /// Hàm thuần để test hồi quy lỗi mất byte do chunk vượt MTU.
+    nonisolated static func bleChunkRanges(totalBytes: Int, maxWriteLength: Int) -> [Range<Int>] {
+        guard totalBytes > 0 else { return [] }
+        let size = max(1, maxWriteLength)
+        var ranges: [Range<Int>] = []
+        var offset = 0
+        while offset < totalBytes {
+            let end = min(offset + size, totalBytes)
+            ranges.append(offset..<end)
+            offset = end
+        }
+        return ranges
+    }
 
     /// Service phổ biến của máy in ESC/POS BLE.
     static let knownServices = [
@@ -978,6 +1019,8 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
         self.completion = completion
         self.pendingData = data
         didSendBytes = false
+        writeOffset = 0
+        isWriting = false
         targetIdentifier = peripheralIdentifier.flatMap { UUID(uuidString: $0) }
         if let peripheralIdentifier, let uuid = UUID(uuidString: peripheralIdentifier),
            let known = central.retrievePeripherals(withIdentifiers: [uuid]).first {
@@ -998,6 +1041,10 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
     private func finish(_ result: Result<Void, PrintTransportError>) {
         connectTimeout?.cancel()
         connectTimeout = nil
+        writeTimer?.cancel()
+        writeTimer = nil
+        isWriting = false
+        awaitingDrain = false
         let completion = self.completion
         self.completion = nil
         pendingData = nil
@@ -1054,6 +1101,7 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
+            isWriting = false
             if completion != nil {
                 // Mất kết nối trước khi ghi byte nào → chưa in gì, được thử máy khác;
                 // mất kết nối giữa lúc ghi → chưa rõ kết quả.
@@ -1094,18 +1142,88 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
             finish(.failure(.printerNotFound))
             return
         }
-        let chunkSize = 180
-        let writeType: CBCharacteristicWriteType = characteristic.properties.contains(.write) ? .withResponse : .withoutResponse
-        didSendBytes = true
-        var offset = 0
-        while offset < data.count {
-            let end = min(offset + chunkSize, data.count)
-            peripheral.writeValue(data.subdata(in: offset..<end), for: characteristic, type: writeType)
-            offset = end
+        writeType = characteristic.properties.contains(.write) ? .withResponse : .withoutResponse
+        // Độ dài ghi tối đa thật của peripheral (theo MTU đã thương lượng), không
+        // đoán cố định: chunk lớn hơn bị cắt/rớt byte giữa luồng gây ký tự rác.
+        writeChunkSize = max(20, peripheral.maximumWriteValueLength(for: writeType))
+        writeRanges = Self.bleChunkRanges(totalBytes: data.count, maxWriteLength: writeChunkSize)
+        writeOffset = 0
+        awaitingDrain = false
+        isWriting = true
+        // Pha ghi dùng hẹn giờ không-tiến-triển riêng, không dùng 15 giây của pha kết nối.
+        connectTimeout?.cancel()
+        connectTimeout = nil
+        resetWriteTimer()
+        sendNextChunk(data: data)
+    }
+
+    /// Gửi chunk kế tiếp đúng nhịp BLE. withResponse: một chunk mỗi lần, chờ
+    /// didWriteValueFor. withoutResponse: gửi khi canSendWriteWithoutResponse,
+    /// hết sẵn sàng thì chờ peripheralIsReady. Chỉ kết thúc thành công khi mọi
+    /// byte đã rời máy theo đúng thứ tự.
+    private func sendNextChunk(data: Data) {
+        guard isWriting, let peripheral, let characteristic = writeCharacteristic else { return }
+        if writeType == .withResponse {
+            guard writeOffset < writeRanges.count else {
+                isWriting = false
+                writeTimer?.cancel()
+                finish(.success(()))
+                return
+            }
+            peripheral.writeValue(data.subdata(in: writeRanges[writeOffset]), for: characteristic, type: .withResponse)
+            return
         }
-        // Ghi không lỗi ở tầng BLE: coi là đã gửi dữ liệu (S11-S), không khẳng định giấy đã ra
-        // nếu máy in không có tín hiệu xác nhận đáng tin.
-        finish(.success(()))
+        while writeOffset < writeRanges.count, peripheral.canSendWriteWithoutResponse {
+            peripheral.writeValue(data.subdata(in: writeRanges[writeOffset]), for: characteristic, type: .withoutResponse)
+            didSendBytes = true
+            writeOffset += 1
+            resetWriteTimer()
+        }
+        if writeOffset >= writeRanges.count {
+            // Mọi byte đã vào hàng đợi: chờ hàng đợi xả hết (peripheralIsReady)
+            // hoặc 2 giây, rồi mới ngắt kết nối để không rớt byte cuối.
+            awaitingDrain = true
+            writeTimer?.cancel()
+            writeTimer = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self, self.isWriting, self.awaitingDrain else { return }
+                self.isWriting = false
+                self.awaitingDrain = false
+                self.finish(.success(()))
+            }
+        }
+        // Chưa sẵn sàng: peripheralIsReady(toSendWriteWithoutResponse:) sẽ gọi tiếp.
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        MainActor.assumeIsolated {
+            guard isWriting, let data = pendingData else { return }
+            if error != nil {
+                isWriting = false
+                // Đã có byte rời máy trước khi lỗi → chưa rõ kết quả, không tự in lại.
+                finish(.failure(didSendBytes ? .timeout : .writeFailed))
+                return
+            }
+            didSendBytes = true
+            writeOffset += 1
+            resetWriteTimer()
+            sendNextChunk(data: data)
+        }
+    }
+
+    nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        MainActor.assumeIsolated {
+            guard isWriting, let data = pendingData else { return }
+            if awaitingDrain {
+                // Hàng đợi đã xả: byte cuối đã rời máy, kết thúc an toàn.
+                isWriting = false
+                awaitingDrain = false
+                writeTimer?.cancel()
+                finish(.success(()))
+                return
+            }
+            sendNextChunk(data: data)
+        }
     }
 }
 
