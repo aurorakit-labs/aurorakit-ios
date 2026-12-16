@@ -75,10 +75,11 @@ final class BundledExcelTemplateTests: XCTestCase {
         // Quét tem: mã Code 128 sinh từ mã đã lưu phải giải mã ngược về đúng mã.
         for row in parsed.rows {
             let barcode = try XCTUnwrap(row.barcode)
-            let stored = try XCTUnwrap(try repo.products(shopId: shop.id).first { $0.product.barcode == barcode },
+            let storedList = try repo.products(shopId: shop.id)
+            let stored = try XCTUnwrap(storedList.first(where: { $0.barcode == barcode }),
                                        "Không tìm thấy sản phẩm theo mã \(barcode) sau nhập")
-            XCTAssertEqual(stored.product.barcode, barcode)
-            let modules = try XCTUnwrap(Code128.modules(for: barcode), "Không sinh được Code 128 cho \(barcode)")
+            XCTAssertEqual(stored.barcode, barcode)
+            let modules = try Code128.modules(for: barcode)
             XCTAssertFalse(modules.isEmpty)
         }
 
