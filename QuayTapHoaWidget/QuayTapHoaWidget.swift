@@ -247,8 +247,13 @@ struct RevenueProvider: AppIntentTimelineProvider {
 }
 
 struct RevenueWidgetView: View {
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetFamily) private var environmentFamily
     var entry: RevenueEntry
+    /// Chỉ preview dạng View dùng: `\.widgetFamily` là khóa environment chỉ đọc,
+    /// không đặt được qua `.environment`, nên preview truyền family qua tham số này.
+    var familyOverride: WidgetFamily? = nil
+
+    private var family: WidgetFamily { familyOverride ?? environmentFamily }
 
     private var hideAmounts: Bool { entry.hideAmounts }
 
@@ -803,8 +808,7 @@ private func updatedClock(_ ms: Int64) -> String {
         dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
         dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
         topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
-        yesterdaySameTimeRevenueVnd: 5_900_000)))
-        .environment(\.widgetFamily, .accessoryRectangular)
+        yesterdaySameTimeRevenueVnd: 5_900_000)), familyOverride: .accessoryRectangular)
         .environment(\.dynamicTypeSize, .accessibility3)
         .frame(width: 172, height: 76)
 }
