@@ -465,7 +465,7 @@ struct RevenueWidgetView: View {
                         .truncationMode(.tail)
                 }
                 Text(formatVNDCompact(snapshot.revenueVnd))
-                    .font(.system(.title2, design: .rounded).bold().monospacedDigit())
+                    .font(.system(.title, design: .rounded).bold().monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .layoutPriority(2)
