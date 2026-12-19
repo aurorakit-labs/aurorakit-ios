@@ -162,32 +162,39 @@ enum WidgetPalette {
 }
 
 /// Biểu đồ cột 7 ngày: cột hôm nay màu hổ phách nổi bật, các ngày trước màu bạc hà.
+/// Chiều cao thích nghi theo không gian được cấp (minHeight…maxHeight), không cố định:
+/// khi khung chật, biểu đồ tự thấp xuống để nhường chỗ cho doanh thu và số đơn.
 struct RevenueBars: View {
     var values: [Int64]
     var barColor: Color = WidgetPalette.barMuted
     var todayColor: Color = WidgetPalette.barToday
     var showLabels: Bool = false
-    var height: CGFloat = 44
+    var maxHeight: CGFloat = 56
     var hideAmounts: Bool = false
 
     var body: some View {
         let maxValue = max(values.max() ?? 0, 1)
-        HStack(alignment: .bottom, spacing: 4) {
-            ForEach(Array(values.enumerated()), id: \.offset) { index, value in
-                VStack(spacing: 3) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(index == values.count - 1 ? todayColor : barColor.opacity(value > 0 ? 0.85 : 0.30))
-                        .frame(height: max(4, height * CGFloat(value) / CGFloat(maxValue)))
-                    if showLabels {
-                        Text(dayLabel(offsetFromToday: values.count - 1 - index))
-                            .font(.system(size: 8, weight: index == values.count - 1 ? .bold : .regular))
-                            .foregroundStyle(index == values.count - 1 ? .white : WidgetPalette.softWhite)
+        GeometryReader { geo in
+            let labelSpace: CGFloat = showLabels ? 14 : 0
+            let barArea = max(10, geo.size.height - labelSpace)
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(Array(values.enumerated()), id: \.offset) { index, value in
+                    VStack(spacing: 3) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(index == values.count - 1 ? todayColor : barColor.opacity(value > 0 ? 0.85 : 0.30))
+                            .frame(height: max(4, barArea * CGFloat(value) / CGFloat(maxValue)))
+                        if showLabels {
+                            Text(dayLabel(offsetFromToday: values.count - 1 - index))
+                                .font(.system(size: 8, weight: index == values.count - 1 ? .bold : .regular))
+                                .foregroundStyle(index == values.count - 1 ? .white : WidgetPalette.softWhite)
+                        }
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .frame(height: showLabels ? height + 14 : height, alignment: .bottom)
+        .frame(minHeight: 22, maxHeight: maxHeight)
         .accessibilityLabel(hideAmounts ? "Biểu đồ doanh thu 7 ngày, số tiền đã ẩn" : "Biểu đồ doanh thu 7 ngày, hôm nay \(formatVND(values.last ?? 0))")
     }
 
@@ -306,7 +313,7 @@ struct RevenueWidgetView: View {
                 }
             }
             Spacer(minLength: 2)
-            RevenueBars(values: hideAmounts ? Array(repeating: 0, count: 7) : snapshot.chartRevenues, height: 34, hideAmounts: hideAmounts)
+            RevenueBars(values: hideAmounts ? Array(repeating: 0, count: 7) : snapshot.chartRevenues, maxHeight: 40, hideAmounts: hideAmounts)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -341,7 +348,7 @@ struct RevenueWidgetView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("7 ngày qua").font(.caption2.weight(.semibold)).foregroundStyle(WidgetPalette.softWhite)
-                RevenueBars(values: hideAmounts ? Array(repeating: 0, count: 7) : snapshot.chartRevenues, showLabels: true, height: 62, hideAmounts: hideAmounts)
+                RevenueBars(values: hideAmounts ? Array(repeating: 0, count: 7) : snapshot.chartRevenues, showLabels: true, maxHeight: 72, hideAmounts: hideAmounts)
                 Text(hideAmounts ? "Tổng 7 ngày đã ẩn" : "Tổng \(formatVNDCompact(snapshot.chartRevenues.reduce(0, +)))")
                     .font(.caption2).foregroundStyle(WidgetPalette.softWhite)
             }
@@ -400,7 +407,7 @@ struct RevenueWidgetView: View {
                     }
                 }
                 RevenueBars(values: hideAmounts ? Array(repeating: 0, count: 7) : snapshot.chartRevenues,
-                            showLabels: true, height: 86, hideAmounts: hideAmounts)
+                            showLabels: true, maxHeight: 96, hideAmounts: hideAmounts)
                 HStack {
                     Text(hideAmounts ? "Tổng 7 ngày đã ẩn" : "Tổng 7 ngày \(formatVNDCompact(snapshot.chartRevenues.reduce(0, +)))")
                         .font(.caption2).foregroundStyle(WidgetPalette.softWhite)
@@ -416,42 +423,91 @@ struct RevenueWidgetView: View {
 
     /// Khung accessoryRectangular hẹp (~172×76pt): bỏ biểu đồ để doanh thu và số đơn
     /// dùng trọn chiều ngang/chiều cao iOS cấp, không bị cắt thành "7,…".
-    /// Tên shop dài bị cắt trước; doanh thu và số đơn luôn giữ đủ nhờ định dạng gọn + co chữ.
+    ///
+    /// Bố cục thích nghi theo không gian thực tế bằng ViewThatFits (bài học 19/12):
+    /// bản trước xếp 3 dòng font ngữ nghĩa + tiền 30pt ≈ 71pt, sát trần 76pt; khi
+    /// cỡ chữ hệ thống lớn hơn, VStack vượt khung và iOS cắt mất mép trên/dưới.
+    /// Nay ViewThatFits tự chọn tầng vừa khung: đầy đủ (shop + tiền lớn + đơn),
+    /// gọn (shop nhỏ + tiền vừa + đơn), tối thiểu (tiền + đơn một hàng).
+    /// Doanh thu và số đơn luôn hiện; chỉ tên shop và cỡ chữ phụ bị rút gọn.
+    /// Không chiều cao cố định, không padding âm.
     private func lockRectangular(_ snapshot: WidgetSnapshotData) -> some View {
         if hideAmounts {
             // Figma trạng thái riêng tư: không hiện số tiền/số đơn, chỉ mời mở app.
-            return AnyView(VStack(alignment: .leading, spacing: 0) {
-                Text("Doanh thu hôm nay").font(.caption.weight(.semibold)).lineLimit(1)
-                Text("Đã ẩn số liệu")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
-                    .widgetAccentable()
-                Text("Mở Quầy Tạp Hóa").font(.caption2).lineLimit(1)
+            return AnyView(ViewThatFits(in: .vertical) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Doanh thu hôm nay").font(.caption.weight(.semibold)).lineLimit(1)
+                    Text("Đã ẩn số liệu")
+                        .font(.system(.title3, design: .rounded).bold())
+                        .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
+                        .widgetAccentable()
+                    Text("Mở Quầy Tạp Hóa").font(.caption2).lineLimit(1)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Đã ẩn số liệu")
+                        .font(.system(.headline, design: .rounded).bold())
+                        .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
+                        .widgetAccentable()
+                    Text("Mở Quầy Tạp Hóa").font(.caption2).lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading))
         }
-        // Ô Lock Screen nhỏ ưu tiên số tiền + số đơn: bỏ chip phần trăm và giờ
-        // cập nhật (chi tiết phụ) để số liệu không bị cắt trên iPhone nhỏ, tiền
-        // hàng tỷ hay số đơn lớn. Tên shop dài bị cắt đuôi trước số liệu.
-        return AnyView(VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
-                Image(systemName: "storefront.fill").font(.caption2)
+        let ordersText = "\(snapshot.orderCount) đơn hôm nay\(snapshot.isStale ? " · cũ" : "")"
+        return AnyView(ViewThatFits(in: .vertical) {
+            // Tầng đầy đủ: tên shop, doanh thu lớn, số đơn.
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Image(systemName: "storefront.fill").font(.caption2)
+                    Text(snapshot.shopName)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Text(formatVNDCompact(snapshot.revenueVnd))
+                    .font(.system(.title2, design: .rounded).bold().monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .layoutPriority(2)
+                    .widgetAccentable()
+                Text(ordersText)
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .layoutPriority(1)
+            }
+            // Tầng gọn: tên shop nhỏ hơn, doanh thu và số đơn vẫn đủ cỡ đọc.
+            VStack(alignment: .leading, spacing: 1) {
                 Text(snapshot.shopName)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption2.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
+                Text(formatVNDCompact(snapshot.revenueVnd))
+                    .font(.system(.title3, design: .rounded).bold().monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .layoutPriority(2)
+                    .widgetAccentable()
+                Text(ordersText)
+                    .font(.footnote.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .layoutPriority(1)
             }
-            Text(formatVNDCompact(snapshot.revenueVnd))
-                .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.45)
-                .layoutPriority(2)
-                .widgetAccentable()
-            Text("\(snapshot.orderCount) đơn hôm nay\(snapshot.isStale ? " · cũ" : "")")
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .layoutPriority(1)
+            // Tầng tối thiểu: bỏ tên shop, tiền và số đơn chung một hàng.
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(formatVNDCompact(snapshot.revenueVnd))
+                    .font(.system(.headline, design: .rounded).bold().monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .layoutPriority(2)
+                    .widgetAccentable()
+                Text(ordersText)
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .layoutPriority(1)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading))
     }
@@ -464,15 +520,23 @@ struct RevenueWidgetView: View {
     private func lockCircular(_ snapshot: WidgetSnapshotData) -> some View {
         ZStack {
             AccessoryWidgetBackground()
-            VStack(spacing: 0) {
+            // Ô tròn rất hẹp: ViewThatFits bỏ dòng số đơn trước khi để tiền bị cắt.
+            ViewThatFits(in: .vertical) {
+                VStack(spacing: 0) {
+                    Text(money(snapshot.revenueVnd))
+                        .font(.headline.bold().monospacedDigit())
+                        .minimumScaleFactor(0.45)
+                        .lineLimit(1)
+                        .widgetAccentable()
+                    if !hideAmounts {
+                        Text("\(snapshot.orderCount) đơn").font(.caption2).lineLimit(1)
+                    }
+                }
                 Text(money(snapshot.revenueVnd))
-                    .font(.headline.bold().monospacedDigit())
+                    .font(.subheadline.bold().monospacedDigit())
                     .minimumScaleFactor(0.45)
                     .lineLimit(1)
                     .widgetAccentable()
-                if !hideAmounts {
-                    Text("\(snapshot.orderCount) đơn").font(.caption2).lineLimit(1)
-                }
             }
             .padding(4)
         }
@@ -559,26 +623,59 @@ struct SellingActivityLockView: View {
     var attributes: SellingActivityAttributes
     var state: SellingActivityAttributes.ContentState
 
+    // Live Activity trên màn hình khóa bị iOS giới hạn chiều cao theo máy;
+    // bản trước xếp 6 hàng + biểu đồ cố định 42pt + padding 14 ≈ 210pt nên
+    // trên iPhone nhỏ bị cắt mép trên/dưới (báo cáo 19/12). Nay ViewThatFits
+    // chọn tầng theo không gian thực tế: đầy đủ (có biểu đồ + nhãn ngày),
+    // gọn (biểu đồ thấp, bỏ hàng phụ), tối thiểu (chỉ doanh thu + số đơn).
+    // Doanh thu và số đơn luôn hiện đủ; biểu đồ và thông tin phụ rút gọn trước.
+    // Không chiều cao cố định cho thẻ, không padding âm.
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Đang bán hàng · \(attributes.shopName)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color(red: 0.659, green: 0.914, blue: 0.867)) // #A8E9DD
+        ViewThatFits(in: .vertical) {
+            fullView
+            compactView
+            minimalView
+        }
+        .padding(12)
+        .overlay(
+            RoundedRectangle(cornerRadius: 22)
+                .stroke(WidgetPalette.mint.opacity(0.32), lineWidth: 1)
+        )
+        .widgetURL(URL(string: "quaytaphoa://shop/\(attributes.shopId)/revenue"))
+    }
+
+    private var shopLine: some View {
+        Text("Đang bán hàng · \(attributes.shopName)")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Color(red: 0.659, green: 0.914, blue: 0.867)) // #A8E9DD
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var metaRow: some View {
+        HStack {
+            Text("\(state.orderCount) đơn đã thanh toán")
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Color(red: 0.906, green: 0.965, blue: 0.949)) // #E7F6F2
                 .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer()
+            Text("Cập nhật \(updatedClock(state.updatedAtUtc))")
+                .font(.caption)
+                .foregroundStyle(Color(red: 0.702, green: 0.835, blue: 0.808)) // #B3D5CE
+                .lineLimit(1)
+        }
+    }
+
+    private var fullView: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            shopLine
             Text(formatVND(state.revenueVnd))
-                .font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(.largeTitle, design: .rounded).bold().monospacedDigit())
                 .foregroundStyle(.white)
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .privacySensitive()
-            HStack {
-                Text("\(state.orderCount) đơn đã thanh toán")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Color(red: 0.906, green: 0.965, blue: 0.949)) // #E7F6F2
-                Spacer()
-                Text("Cập nhật \(updatedClock(state.updatedAtUtc))")
-                    .font(.caption)
-                    .foregroundStyle(Color(red: 0.702, green: 0.835, blue: 0.808)) // #B3D5CE
-            }
+            metaRow
             HStack {
                 Text("Doanh thu 7 ngày")
                     .font(.caption.weight(.semibold))
@@ -589,17 +686,36 @@ struct SellingActivityLockView: View {
                     .foregroundStyle(WidgetPalette.barToday)
                     .privacySensitive()
             }
-            RevenueBars(values: state.dailyRevenues, showLabels: true, height: 42)
+            RevenueBars(values: state.dailyRevenues, showLabels: true, maxHeight: 56)
             Text("Xem doanh thu")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color(red: 0.553, green: 0.878, blue: 0.824)) // #8DE0D2
         }
-        .padding(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 22)
-                .stroke(WidgetPalette.mint.opacity(0.32), lineWidth: 1)
-        )
-        .widgetURL(URL(string: "quaytaphoa://shop/\(attributes.shopId)/revenue"))
+    }
+
+    private var compactView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            shopLine
+            Text(formatVND(state.revenueVnd))
+                .font(.system(.title, design: .rounded).bold().monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .privacySensitive()
+            metaRow
+            RevenueBars(values: state.dailyRevenues, showLabels: false, maxHeight: 34)
+        }
+    }
+
+    private var minimalView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            shopLine
+            Text(formatVND(state.revenueVnd))
+                .font(.system(.title2, design: .rounded).bold().monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .privacySensitive()
+            metaRow
+        }
     }
 }
 
@@ -675,6 +791,45 @@ private func updatedClock(_ ms: Int64) -> String {
         dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
         dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
         topProductName: "Mì Hảo Hảo", topProductQuantity: 40), hideAmounts: true)
+}
+
+#Preview("Lock Screen — cỡ chữ hệ thống lớn (chống cắt nội dung)", as: .accessoryRectangular) {
+    RevenueWidget()
+        .environment(\.dynamicTypeSize, .accessibility3)
+} timeline: {
+    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
+        shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-19",
+        revenueVnd: 1_250_000_000, orderCount: 312,
+        updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
+        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+        topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
+        yesterdaySameTimeRevenueVnd: 5_900_000))
+}
+
+#Preview("Live Activity — khung máy nhỏ, tên dài, tiền tỷ, chữ trợ năng") {
+    SellingActivityLockView(
+        attributes: SellingActivityAttributes(shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", timezoneId: "Asia/Ho_Chi_Minh"),
+        state: SellingActivityAttributes.ContentState(
+            revenueVnd: 1_250_000_000, orderCount: 312,
+            updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
+            dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+            businessDate: "2026-12-19"))
+        .background(WidgetPalette.cardBackground)
+        .environment(\.dynamicTypeSize, .accessibility3)
+        .frame(height: 150)
+}
+
+#Preview("Live Activity — khung máy lớn") {
+    SellingActivityLockView(
+        attributes: SellingActivityAttributes(shopId: "s1", shopName: "Tạp hóa Minh Anh", timezoneId: "Asia/Ho_Chi_Minh"),
+        state: SellingActivityAttributes.ContentState(
+            revenueVnd: 7_200_000, orderCount: 24,
+            updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
+            dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+            businessDate: "2026-12-19"))
+        .background(WidgetPalette.cardBackground)
+        .frame(height: 220)
 }
 
 #Preview("Thẻ lớn — doanh thu + 7 cột", as: .systemLarge) {
