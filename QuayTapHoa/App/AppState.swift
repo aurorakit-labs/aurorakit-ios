@@ -560,27 +560,71 @@ final class AppStore {
         await printService.print(receipt: receipt, profile: profile)
     }
 
+    /// Kết quả một lượt in phiếu, để giao diện quyết định bước tiếp theo thay vì
+    /// im lặng bỏ qua khi chưa có máy in (yêu cầu 19/12: chưa kết nối máy in bill
+    /// nào thì hiện popup tìm máy in; không kết nối được thì không in và báo rõ).
+    enum PrintAttemptOutcome {
+        case printed(PrintJob)
+        case unknownResult(PrintJob)
+        case noPrinterConfigured
+        case allPrintersUnreachable(PrintJob?)
+    }
+
+    enum PrintAttemptKind: Equatable {
+        case printed, unknownResult, noPrinterConfigured, allPrintersUnreachable
+    }
+
+    /// Phân loại kết quả in từ trạng thái các job đã thử (hàm thuần, có test):
+    /// đã gửi được ở bất kỳ máy nào → printed; có job chưa rõ kết quả → unknownResult
+    /// (dừng để tránh in trùng); chưa có hồ sơ máy in nào → noPrinterConfigured;
+    /// còn lại là mọi máy đã lưu đều không kết nối được trước khi gửi dữ liệu.
+    nonisolated static func classifyPrintAttempt(hadCandidates: Bool, statuses: [PrintJobStatus]) -> PrintAttemptKind {
+        if statuses.contains(.sent) { return .printed }
+        if statuses.contains(.unknown) { return .unknownResult }
+        if !hadCandidates { return .noPrinterConfigured }
+        return .allPrintersUnreachable
+    }
+
     /// In với ưu tiên máy dùng gần nhất: máy ưu tiên lỗi trước khi gửi dữ liệu
     /// (không thấy máy/kết nối thất bại/hết giờ kết nối) thì tự thử máy tiếp theo;
     /// lỗi chưa rõ kết quả (có thể đã in một phần) thì dừng ngay để không in trùng hai máy.
-    func printReceiptWithFallback(_ receipt: Receipt) async -> PrintJob? {
+    func attemptPrint(_ receipt: Receipt) async -> PrintAttemptOutcome {
         let candidates = printerCandidates()
-        guard !candidates.isEmpty else { return nil }
+        var statuses: [PrintJobStatus] = []
         var lastJob: PrintJob?
         for profile in candidates {
             let job = await printService.print(receipt: receipt, profile: profile)
             lastJob = job
+            statuses.append(job.status)
             switch job.status {
             case .sent:
                 rememberLastUsedPrinter(profile)
-                return job
+                return .printed(job)
             case .unknown:
-                return job
+                return .unknownResult(job)
             case .failed, .queued, .sending:
                 continue
             }
         }
-        return lastJob
+        switch Self.classifyPrintAttempt(hadCandidates: !candidates.isEmpty, statuses: statuses) {
+        case .printed, .unknownResult:
+            return .allPrintersUnreachable(lastJob) // không tới được: vòng lặp đã trả về ở sent/unknown
+        case .noPrinterConfigured:
+            return .noPrinterConfigured
+        case .allPrintersUnreachable:
+            return .allPrintersUnreachable(lastJob)
+        }
+    }
+
+    func printReceiptWithFallback(_ receipt: Receipt) async -> PrintJob? {
+        switch await attemptPrint(receipt) {
+        case .printed(let job), .unknownResult(let job):
+            return job
+        case .allPrintersUnreachable(let job):
+            return job
+        case .noPrinterConfigured:
+            return nil
+        }
     }
 
     func printPaymentSlip(discountVnd: Int64, customerName: String?, customerPhone: String?,

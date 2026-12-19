@@ -681,6 +681,13 @@ struct BillView: View {
     @State private var printJob: PrintJob?
     @State private var isPrinting = false
     @State private var isPreparingShare = false
+    // Luồng "chưa kết nối máy in" (19/12): in bill (tự động hoặc bấm tay) mà chưa
+    // kết nối máy in bill nào thì hiện popup tìm máy in; kết nối xong tự in tiếp,
+    // bỏ qua thì báo chưa kết nối được máy in bill nào và phiếu chưa được in.
+    @State private var pendingPrintAfterSetup = false
+    @State private var printerSetupReason = "Chưa kết nối máy in bill nào."
+    @State private var showNoPrinterAlert = false
+    @State private var autoPrintAttempted = false
     // Một sheet duy nhất theo enum (nhiều .sheet trên cùng view khiến sheet sau không mở được).
     @State private var activeSheet: ReceiptSheet?
 
@@ -731,25 +738,56 @@ struct BillView: View {
         .background(AppTheme.palette.appBackground)
         .navigationTitle("Phiếu bán hàng")
         .navigationBarBackButtonHidden(onNewOrder != nil)
-        .sheet(item: $activeSheet) { sheet in
+        .sheet(item: $activeSheet, onDismiss: handleSheetDismissed) { sheet in
             switch sheet {
             case .share(let file):
                 ShareSheetView(url: file.url, subject: "Phiếu bán hàng \(receipt.order.displayOrderCode)")
             case .printerSetup:
-                NavigationStack { PrintersView() }
+                NavigationStack {
+                    VStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: AppTheme.space4) {
+                            Label(printerSetupReason, systemImage: "printer.trianglebadge.exclamationmark")
+                                .font(.headline)
+                                .foregroundStyle(AppTheme.palette.textPrimary)
+                            Text("Tìm và kết nối máy in bill để in phiếu này. Kết nối xong phiếu sẽ tự in; bỏ qua thì phiếu chưa được in.")
+                                .font(.subheadline)
+                                .foregroundStyle(AppTheme.palette.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(AppTheme.space16)
+                        PrintersView()
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Bỏ qua") { activeSheet = nil }
+                        }
+                    }
+                }
             }
+        }
+        .alert("Chưa kết nối được máy in bill nào", isPresented: $showNoPrinterAlert) {
+            Button("Tìm máy in") {
+                printerSetupReason = "Chưa kết nối máy in bill nào."
+                pendingPrintAfterSetup = true
+                // Chờ alert đóng xong mới mở sheet để SwiftUI không nuốt lần trình bày.
+                Task {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    activeSheet = .printerSetup
+                }
+            }
+            Button("Đóng", role: .cancel) {}
+        } message: {
+            Text("Phiếu chưa được in. Đơn đã lưu thành công — kết nối máy in rồi bấm In bill để in lại.")
         }
         .onAppear {
             printJob = try? store.repo.latestPrintJob(orderId: receipt.order.id)
             // Pro: tự động in ngay sau khi thanh toán xong trong luồng bán (có nút Đơn mới/Về trang chủ).
             // Mở đơn cũ từ lịch sử không tự in — tránh nút In bill tự quay và báo chưa rõ kết quả.
+            // Chưa kết nối máy in bill nào thì hiện popup tìm máy in thay vì lặng lẽ bỏ qua.
             if onNewOrder != nil, store.isPro, printJob == nil, receipt.order.status == .paid,
-               store.defaultPrinterProfile() != nil {
-                isPrinting = true
-                Task {
-                    printJob = await store.printReceiptWithFallback(receipt)
-                    isPrinting = false
-                }
+               !autoPrintAttempted {
+                autoPrintAttempted = true
+                runPrint(afterSetup: false)
             }
         }
     }
@@ -948,6 +986,13 @@ struct BillView: View {
 
     @ViewBuilder
     private var printStatus: some View {
+        if printJob == nil, store.defaultPrinterProfile() == nil {
+            VStack(spacing: AppTheme.space4) {
+                StatusBadge(text: "Chưa kết nối máy in", systemImage: "printer.trianglebadge.exclamationmark", color: AppTheme.palette.accentOrange)
+                Text("Bấm In bill để tìm và kết nối máy in bill.")
+                    .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
+            }
+        }
         if let printJob {
             switch printJob.status {
             case .sent:
@@ -972,14 +1017,50 @@ struct BillView: View {
     }
 
     private func printBill() {
-        guard store.defaultPrinterProfile() != nil else {
-            activeSheet = .printerSetup
-            return
-        }
+        runPrint(afterSetup: false)
+    }
+
+    /// Một lượt in bill (tự động sau thanh toán hoặc bấm In bill): chưa kết nối
+    /// máy in bill nào — chưa có hồ sơ máy in, hoặc mọi máy đã lưu đều không kết
+    /// nối được trước khi gửi dữ liệu — thì hiện popup tìm máy in và chờ kết nối;
+    /// chưa rõ kết quả (có thể đã in một phần) thì không mở popup để tránh in trùng.
+    private func runPrint(afterSetup: Bool) {
         isPrinting = true
         Task {
-            printJob = await store.printReceiptWithFallback(receipt)
+            let outcome = await store.attemptPrint(receipt)
             isPrinting = false
+            switch outcome {
+            case .printed(let job), .unknownResult(let job):
+                printJob = job
+                pendingPrintAfterSetup = false
+            case .noPrinterConfigured:
+                printerSetupReason = "Chưa kết nối máy in bill nào."
+                pendingPrintAfterSetup = true
+                activeSheet = .printerSetup
+            case .allPrintersUnreachable(let job):
+                printJob = job
+                if afterSetup {
+                    // Vừa kết nối trong popup mà vẫn không in được: báo rõ thay vì mở popup lặp lại.
+                    pendingPrintAfterSetup = false
+                    showNoPrinterAlert = true
+                } else {
+                    printerSetupReason = "Không kết nối được máy in bill đã lưu."
+                    pendingPrintAfterSetup = true
+                    activeSheet = .printerSetup
+                }
+            }
+        }
+    }
+
+    /// Đóng popup tìm máy in: đã có máy in kết nối được thì in tiếp phiếu đang chờ;
+    /// vẫn chưa có máy nào thì không in và báo chưa kết nối được máy in bill nào.
+    private func handleSheetDismissed() {
+        guard pendingPrintAfterSetup else { return }
+        pendingPrintAfterSetup = false
+        if store.defaultPrinterProfile() != nil {
+            runPrint(afterSetup: true)
+        } else {
+            showNoPrinterAlert = true
         }
     }
 
