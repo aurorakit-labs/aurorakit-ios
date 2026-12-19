@@ -793,18 +793,20 @@ private func updatedClock(_ ms: Int64) -> String {
         topProductName: "Mì Hảo Hảo", topProductQuantity: 40), hideAmounts: true)
 }
 
-#Preview("Lock Screen — cỡ chữ hệ thống lớn (chống cắt nội dung)", as: .accessoryRectangular) {
-    RevenueWidget()
-        .environment(\.dynamicTypeSize, .accessibility3)
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
+// Preview dạng View (không phải Widget) để đặt được cỡ chữ trợ năng qua
+// environment; khung 172×76 chỉ là giàn preview mô phỏng ô accessoryRectangular.
+#Preview("Lock Screen — cỡ chữ hệ thống lớn (chống cắt nội dung)") {
+    RevenueWidgetView(entry: RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
         shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-19",
         revenueVnd: 1_250_000_000, orderCount: 312,
         updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
         dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
         dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
         topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
-        yesterdaySameTimeRevenueVnd: 5_900_000))
+        yesterdaySameTimeRevenueVnd: 5_900_000)))
+        .environment(\.widgetFamily, .accessoryRectangular)
+        .environment(\.dynamicTypeSize, .accessibility3)
+        .frame(width: 172, height: 76)
 }
 
 #Preview("Live Activity — khung máy nhỏ, tên dài, tiền tỷ, chữ trợ năng") {
