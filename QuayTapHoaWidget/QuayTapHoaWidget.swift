@@ -171,8 +171,6 @@ enum WidgetPalette {
 /// Chiều cao thích nghi theo không gian được cấp (minHeight…maxHeight), không cố định:
 /// khi khung chật, biểu đồ tự thấp xuống để nhường chỗ cho doanh thu và số đơn.
 struct RevenueBars: View {
-    /// Nhãn ngày phóng theo cỡ chữ trợ năng, giữ 8pt ở cỡ mặc định.
-    @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 8
     var values: [Int64]
     var barColor: Color = WidgetPalette.barMuted
     var todayColor: Color = WidgetPalette.barToday
@@ -193,7 +191,8 @@ struct RevenueBars: View {
                             .frame(height: max(4, barArea * CGFloat(value) / CGFloat(maxValue)))
                         if showLabels {
                             Text(dayLabel(offsetFromToday: values.count - 1 - index))
-                                .font(.system(size: labelSize, weight: index == values.count - 1 ? .bold : .regular))
+                                .font(.caption2.weight(index == values.count - 1 ? .bold : .regular))
+                                .lineLimit(1).minimumScaleFactor(0.6)
                                 .foregroundStyle(index == values.count - 1 ? .white : WidgetPalette.softWhite)
                         }
                     }
@@ -289,8 +288,6 @@ struct RevenueAppIntentProvider: AppIntentTimelineProvider {
 struct RevenueWidgetView: View {
     @Environment(\.widgetFamily) private var environmentFamily
 
-    /// Doanh thu lớn phóng theo cỡ chữ trợ năng, giữ 40pt ở cỡ mặc định.
-    @ScaledMetric(relativeTo: .largeTitle) private var revenueSize: CGFloat = 40
     var entry: RevenueEntry
     /// Chỉ preview dạng View dùng: `\.widgetFamily` là khóa environment chỉ đọc,
     /// không đặt được qua `.environment`, nên preview truyền family qua tham số này.
@@ -420,7 +417,7 @@ struct RevenueWidgetView: View {
                     .lineLimit(1).fixedSize()
             }
             Text(moneyFull(snapshot.revenueVnd))
-                .font(.system(size: revenueSize, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(.largeTitle, design: .rounded).weight(.bold).monospacedDigit())
                 .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                 .widgetAccentable()
             HStack(spacing: 8) {
