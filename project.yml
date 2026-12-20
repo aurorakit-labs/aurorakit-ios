@@ -7,7 +7,7 @@ options:
   # Khớp Xcode hiện hành để hết warning "Update to recommended settings" sau mỗi lần xcodegen generate.
   xcodeVersion: "26.0"
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "15.0"
 settings:
   base:
     # Cài đặt khuyến nghị của Xcode cho project mới.
@@ -22,7 +22,7 @@ targets:
   QuayTapHoa:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "15.0"
     sources:
       - path: QuayTapHoa
         excludes:
@@ -38,7 +38,7 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
-        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: QuayTapHoa/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: QuayTapHoa/Resources/QuayTapHoa.entitlements
@@ -58,7 +58,8 @@ targets:
   QuayTapHoaWidget:
     type: app-extension
     platform: iOS
-    deploymentTarget: "17.0"
+    # Widget + Live Activity chỉ từ iOS 16.1 (Live Activity); máy iOS 15 dùng app không widget.
+    deploymentTarget: "16.1"
     sources:
       - path: QuayTapHoaWidget
       - path: Shared
@@ -68,7 +69,7 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
-        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.1"
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: QuayTapHoaWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: QuayTapHoaWidget/QuayTapHoaWidget.entitlements
@@ -81,7 +82,7 @@ targets:
   QuayTapHoaTests:
     type: bundle.unit-test
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "15.0"
     sources:
       - path: QuayTapHoaTests
     settings:
@@ -89,7 +90,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.tests
         DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
         SWIFT_VERSION: "5.0"
-        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - target: QuayTapHoa
@@ -98,7 +99,7 @@ targets:
   QuayTapHoaUITests:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "15.0"
     sources:
       - path: QuayTapHoaUITests
     settings:
@@ -106,7 +107,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.uitests
         DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
         SWIFT_VERSION: "5.0"
-        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         TEST_TARGET_NAME: QuayTapHoa
     dependencies:
