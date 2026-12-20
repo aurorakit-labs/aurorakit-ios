@@ -1,9 +1,8 @@
 import SwiftUI
-import Charts
 
 /// S12 Danh sách đơn: phân trang, trạng thái đang gửi đơn (chờ ACK) cho staff.
 struct OrderListView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var orders: [Order] = []
     @State private var pendingIds: Set<String> = []
     @State private var isLoading = false
@@ -66,7 +65,7 @@ struct OrderListView: View {
             }
         }
         .sheet(isPresented: $showExport) {
-            NavigationStack { ExportOrdersView() }
+            CompatNavigationView { ExportOrdersView() }
         }
         .refreshable { reload() }
         .onAppear { reload() }
@@ -91,7 +90,7 @@ struct OrderListView: View {
 
 /// S13 Chi tiết đơn: mở lại phiếu, hủy kèm lý do (chỉ owner), in/chia sẻ từ phiếu.
 struct OrderDetailView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     var orderId: String
     @State private var receipt: Receipt?
     @State private var showCancel = false
@@ -117,7 +116,7 @@ struct OrderDetailView: View {
         }
         .background(AppTheme.palette.appBackground)
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Chi tiết đơn")
         .onAppear { load() }
         .sheet(isPresented: $showCancel) {
@@ -191,13 +190,13 @@ struct CancelOrderSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationView {
             Form {
                 Section {
                     HStack {
                         Text("Mã đơn").foregroundStyle(AppTheme.palette.textSecondary)
                         Spacer()
-                        Text(receipt.order.displayOrderCode).font(.body.monospaced().weight(.semibold))
+                        Text(receipt.order.displayOrderCode).font(.system(.body, design: .monospaced).weight(.semibold))
                     }
                     HStack {
                         Text("Số tiền cần hoàn").foregroundStyle(AppTheme.palette.textSecondary)
@@ -222,8 +221,7 @@ struct CancelOrderSheet: View {
                     }
                     .pickerStyle(.inline)
                     .labelsHidden()
-                    TextField("Ghi chú thêm (không bắt buộc)", text: $note, axis: .vertical)
-                        .lineLimit(1...3)
+                    CompatMultilineTextField(placeholder: "Ghi chú thêm (không bắt buộc)", text: $note, lineRange: 1...3)
                 }
                 Section {
                     Toggle("Đã hoàn \(Money.format(receipt.order.totalVnd)) cho khách", isOn: $refunded)
@@ -251,7 +249,7 @@ struct CancelOrderSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .compatMediumLargeDetents()
     }
 }
 
@@ -285,53 +283,97 @@ struct RevenueDeltaText: View {
     }
 }
 
-/// Biểu đồ xu hướng doanh thu theo cột (giờ/ngày/tháng tùy kỳ).
+/// Biểu đồ xu hướng doanh thu theo cột (giờ/ngày/tháng tùy kỳ), vẽ tay để
+/// chạy iOS 15 (Charts là iOS 16): cột theo tỉ lệ doanh thu, trục tiền bên
+/// trái (Money.compact), nhãn kỳ thưa dần khi nhiều cột, trạng thái rỗng rõ ràng.
 struct RevenueTrendChart: View {
     var buckets: [RevenueTrendBucket]
     var compact: Bool = false
 
     var body: some View {
-        let maxRevenue = max(buckets.map(\.revenueVnd).max() ?? 0, 1)
-        let labelStep = max(1, buckets.count / (compact ? 6 : 8))
-        Chart(Array(buckets.enumerated()), id: \.offset) { index, bucket in
-            BarMark(
-                x: .value("Mốc", index),
-                y: .value("Doanh thu", bucket.revenueVnd)
-            )
-            .foregroundStyle(AppTheme.palette.primaryButton)
-            .cornerRadius(2)
+        if buckets.isEmpty {
+            Text("Chưa có dữ liệu doanh thu cho kỳ này.")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.palette.textSecondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Biểu đồ xu hướng doanh thu: chưa có dữ liệu")
+        } else {
+            chartBody
+                .accessibilityLabel("Biểu đồ xu hướng doanh thu")
         }
-        .chartYScale(domain: 0...maxRevenue)
-        .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: compact ? 3 : 4)) { value in
-                AxisGridLine()
-                AxisValueLabel {
-                    if let vnd = value.as(Double.self) {
-                        Text(Money.compact(Int64(vnd))).font(.caption2)
+    }
+
+    private var maxRevenue: Int64 {
+        max(buckets.map(\.revenueVnd).max() ?? 0, 1)
+    }
+
+    /// Mốc tiền trục dọc: gọn 3 mốc (0, giữa, cao nhất), đầy đủ 4 mốc.
+    private var yTicks: [Int64] {
+        let divisions = compact ? 2 : 3
+        return (0...divisions).map { maxRevenue * Int64($0) / Int64(divisions) }
+    }
+
+    private var chartBody: some View {
+        let labelStep = max(1, buckets.count / (compact ? 6 : 8))
+        return VStack(spacing: AppTheme.space4) {
+            HStack(alignment: .top, spacing: AppTheme.space8) {
+                // Nhãn trục tiền bên trái, cùng chiều cao với vùng cột để thẳng hàng mốc.
+                GeometryReader { geometry in
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Array(yTicks.enumerated()), id: \.offset) { _, tick in
+                            let fraction = CGFloat(tick) / CGFloat(maxRevenue)
+                            Text(Money.compact(tick))
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.palette.textSecondary)
+                                .offset(y: (1 - fraction) * (geometry.size.height - 12) - 6)
+                        }
                     }
                 }
-            }
-        }
-        .chartXAxis {
-            AxisMarks(values: Array(stride(from: 0, to: buckets.count, by: labelStep)).map { Double($0) }) { value in
-                AxisValueLabel {
-                    if let raw = value.as(Double.self) {
-                        let index = Int(raw.rounded())
-                        if buckets.indices.contains(index) {
-                            Text(buckets[index].label).font(.caption2)
+                .frame(width: 44)
+
+                GeometryReader { geometry in
+                    ZStack(alignment: .bottom) {
+                        // Đường kẻ ngang tại các mốc tiền.
+                        ForEach(Array(yTicks.enumerated()), id: \.offset) { _, tick in
+                            let fraction = CGFloat(tick) / CGFloat(maxRevenue)
+                            Rectangle()
+                                .fill(AppTheme.palette.border.opacity(0.5))
+                                .frame(height: 1)
+                                .offset(y: -fraction * (geometry.size.height - 12))
+                        }
+                        HStack(alignment: .bottom, spacing: 2) {
+                            ForEach(Array(buckets.enumerated()), id: \.offset) { _, bucket in
+                                let fraction = CGFloat(bucket.revenueVnd) / CGFloat(maxRevenue)
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(AppTheme.palette.primaryButton)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: bucket.revenueVnd > 0
+                                           ? max(3, fraction * (geometry.size.height - 12))
+                                           : 2)
+                            }
                         }
                     }
                 }
             }
+            HStack(spacing: 2) {
+                ForEach(Array(buckets.enumerated()), id: \.offset) { index, bucket in
+                    Text(index % labelStep == 0 ? bucket.label : "")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.palette.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.leading, 52)
         }
-        .accessibilityLabel("Biểu đồ xu hướng doanh thu")
     }
 }
 
 /// S14 Doanh thu theo kỳ (Ngày/Tuần/Tháng/Năm) theo múi giờ shop; doanh thu theo quầy là Pro.
 /// Nhân viên không vào được màn này từ UI (Home nhân viên không có lối tắt doanh thu).
 struct RevenueView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var period: RevenuePeriod
     @State private var anchor: Date
     @State private var summary: RevenueSummary?
@@ -370,7 +412,7 @@ struct RevenueView: View {
         .background(AppTheme.palette.appBackground)
         .navigationTitle("Doanh thu")
         .onAppear { load() }
-        .onChange(of: period) { _, _ in anchor = Date(); load() }
+        .onChange(of: period) { _ in anchor = Date(); load() }
     }
 
     private var periodControls: some View {
@@ -543,7 +585,7 @@ struct RevenueView: View {
 
 /// Xuất báo cáo đơn hàng CSV (Excel) hoặc PDF theo khoảng ngày, phục vụ đối soát/khai thuế (domain-v1 §20).
 struct ExportOrdersView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
     enum RangePreset: String, CaseIterable {
@@ -618,9 +660,9 @@ struct ExportOrdersView: View {
             }
 
             Section {
-                LabeledContent("Đơn đã thanh toán", value: "\(summary.paidOrderCount)")
-                LabeledContent("Đơn đã hủy", value: "\(summary.cancelledOrderCount)")
-                LabeledContent("Doanh thu") {
+                CompatLabeledContent("Đơn đã thanh toán", value: "\(summary.paidOrderCount)")
+                CompatLabeledContent("Đơn đã hủy", value: "\(summary.cancelledOrderCount)")
+                CompatLabeledContent("Doanh thu") {
                     MoneyText(vnd: summary.revenueVnd, font: .money(.body))
                 }
                 if details.isEmpty {
@@ -654,9 +696,9 @@ struct ExportOrdersView: View {
             }
         }
         .onAppear { reload() }
-        .onChange(of: preset) { _, _ in reload() }
-        .onChange(of: customFrom) { _, _ in if preset == .custom { reload() } }
-        .onChange(of: customTo) { _, _ in if preset == .custom { reload() } }
+        .onChange(of: preset) { _ in reload() }
+        .onChange(of: customFrom) { _ in if preset == .custom { reload() } }
+        .onChange(of: customTo) { _ in if preset == .custom { reload() } }
         .sheet(item: $shareFile) { file in
             ShareSheetView(url: file.url, subject: "Báo cáo đơn hàng \(range.from) – \(range.to)")
         }

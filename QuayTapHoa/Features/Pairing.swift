@@ -3,7 +3,7 @@ import Network
 
 /// S15 Tìm shop: khám phá Bonjour trong Wi-Fi cửa hàng.
 struct FindShopView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var selected: DiscoveredShop?
     @State private var scannedCode: String?
     @State private var showInviteScanner = false
@@ -63,11 +63,11 @@ struct FindShopView: View {
         .navigationTitle("Tìm shop")
         .onAppear { store.clientService.startBrowsing() }
         .onDisappear { store.clientService.stopBrowsing() }
-        .navigationDestination(item: $selected) { shop in
+        .compatNavigationDestination(item: $selected) { shop in
             JoinShopView(shop: shop, prefilledCode: scannedCode ?? "")
         }
         .sheet(isPresented: $showInviteScanner) {
-            NavigationStack {
+            CompatNavigationView {
                 ZStack {
                     BarcodeScannerView(
                         onCode: { code in
@@ -121,7 +121,7 @@ struct FindShopView: View {
 
 /// S16 Tham gia shop: nhập mã mời 6 số (hoặc quét QR mã mời nếu chủ hiển thị).
 struct JoinShopView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     var shop: DiscoveredShop
     var prefilledCode: String = ""
     @State private var inviteCode = ""
@@ -146,7 +146,7 @@ struct JoinShopView: View {
                     .multilineTextAlignment(.center)
                     .frame(minHeight: AppTheme.minTouch)
                     .accessibilityLabel("Mã mời 6 số")
-                    .onChange(of: inviteCode) { _, newValue in
+                    .onChange(of: inviteCode) { newValue in
                         inviteCode = String(newValue.filter(\.isNumber).prefix(6))
                     }
                 if let errorText {
@@ -170,7 +170,7 @@ struct JoinShopView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Tham gia shop")
         .onAppear {
             if inviteCode.isEmpty { inviteCode = prefilledCode }
@@ -197,7 +197,7 @@ struct JoinShopView: View {
 
 /// S17 Thiết bị / Quầy chung: host mở quầy (Pro), mã mời, xác nhận thiết bị, thu hồi.
 struct DevicesView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var devices: [DeviceRecord] = []
     @State private var errorText: String?
     @State private var showPro = false
@@ -293,7 +293,7 @@ struct DevicesView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(device.displayName).font(.body.weight(.medium))
                             Text("Mã đối chiếu: \(device.publicKeyFingerprint)")
-                                .font(.caption.monospaced()).foregroundStyle(AppTheme.palette.textSecondary)
+                                .font(.system(.caption, design: .monospaced)).foregroundStyle(AppTheme.palette.textSecondary)
                             Text(device.revokedAtUtc == nil ? "Đang hoạt động" : "Đã thu hồi")
                                 .font(.caption)
                                 .foregroundStyle(device.revokedAtUtc == nil ? AppTheme.palette.success : AppTheme.palette.error)
@@ -339,7 +339,7 @@ struct DevicesView: View {
         .navigationTitle("Thiết bị / Quầy chung")
         .onAppear { reload() }
         .sheet(isPresented: $showPro) {
-            NavigationStack { ProView() }
+            CompatNavigationView { ProView() }
         }
         .alert(item: Binding(
             get: { store.hostService.pendingPairRequest },

@@ -3,7 +3,7 @@ import CoreBluetooth
 
 /// S21 Máy in của tôi: profile BLE/LAN 58/80mm, gồm máy in mạng và giả lập ESC/POS khi dev.
 struct PrintersView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var profiles: [PrinterProfile] = []
     // Một sheet duy nhất theo enum (nhiều .sheet trên cùng view khiến sheet sau không mở được).
     @State private var activeSheet: PrintersSheet?
@@ -77,7 +77,7 @@ struct PrintersView: View {
         .navigationTitle("Máy in của tôi")
         .onAppear { reload() }
         .sheet(item: $activeSheet) { sheet in
-            NavigationStack {
+            CompatNavigationView {
                 switch sheet {
                 case .discovery:
                     PrinterDiscoveryView()
@@ -97,7 +97,7 @@ struct PrintersView: View {
 /// S22 Tìm và kết nối máy in: một lần tìm cho cả Bluetooth và mạng LAN,
 /// kèm nhập IP tay cho máy in/giả lập không quảng bá Bonjour.
 struct PrinterDiscoveryView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var foundBLE: [(identifier: String, name: String, likelyPrinter: Bool)] = []
     @State private var foundLAN: [DiscoveredLANPrinter] = []
@@ -242,7 +242,7 @@ struct PrinterDiscoveryView: View {
                             Image(systemName: "printer.fill").foregroundStyle(AppTheme.palette.primaryButton)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(printer.name).font(.body.weight(.medium)).foregroundStyle(AppTheme.palette.textPrimary)
-                                Text("\(printer.host):\(printer.port)").font(.caption.monospaced())
+                                Text("\(printer.host):\(printer.port)").font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(AppTheme.palette.textSecondary)
                                 if let saved {
                                     Text("Đã lưu: \(saved.paperWidthMm)mm · \(saved.resolvedPrintDots) dot")
@@ -307,7 +307,7 @@ struct PrinterDiscoveryView: View {
             }
         }
         .onDisappear { store.printService.stopUnifiedDiscovery() }
-        .navigationDestination(item: $selectedProfile) { profile in
+        .compatNavigationDestination(item: $selectedProfile) { profile in
             PrinterConfigView(profile: profile, isNew: selectedIsNew)
         }
     }
@@ -315,7 +315,7 @@ struct PrinterDiscoveryView: View {
 
 /// S23 Cấu hình và in thử: khổ giấy 58/80mm, fallback bitmap tiếng Việt, trạng thái hết giấy/không rõ.
 struct PrinterConfigView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State var profile: PrinterProfile
     var isNew: Bool = false
@@ -357,7 +357,7 @@ struct PrinterConfigView: View {
                 }
                 .pickerStyle(.segmented)
                 .frame(minHeight: AppTheme.minTouch)
-                .onChange(of: profile.paperWidthMm) { _, newValue in
+                .onChange(of: profile.paperWidthMm) { newValue in
                     // Đổi khổ giấy thì vùng in về mặc định của khổ đó (58→384, 80→576).
                     profile.printableDots = newValue >= 80 ? 576 : 384
                 }
@@ -422,7 +422,7 @@ struct PrinterConfigView: View {
                         .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 }
                 if let url = debugReceiptImageURL(image: image) {
-                    ShareLink(item: url) {
+                    CompatShareButton(items: [url]) {
                         Label("Chia sẻ ảnh phiếu in thử (Debug)", systemImage: "square.and.arrow.up")
                     }
                     .frame(minHeight: AppTheme.minTouch)
@@ -445,7 +445,7 @@ struct PrinterConfigView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Cấu hình máy in")
         .onAppear {
             // Hồ sơ cũ (printableDots = 0) hoặc hồ sơ mới: hiện đúng vùng in sẽ dùng khi in.

@@ -6,7 +6,7 @@ import os
 
 /// S20 Cài đặt / Backup: hub cài đặt — shop, Pro, quầy chung, máy in, sao lưu/khôi phục.
 struct SettingsView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
 
     var body: some View {
         List {
@@ -100,7 +100,7 @@ struct SettingsView: View {
 
 /// S18 Danh sách shop: chọn/đổi shop, tạo shop mới (nhiều shop là Pro).
 struct ShopListView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var activeSheet: ShopListSheet?
 
     private enum ShopListSheet: Identifiable {
@@ -151,7 +151,7 @@ struct ShopListView: View {
         }
         .navigationTitle("Danh sách shop")
         .sheet(item: $activeSheet) { sheet in
-            NavigationStack {
+            CompatNavigationView {
                 switch sheet {
                 case .create: CreateShopView()
                 case .pro: ProView()
@@ -163,7 +163,7 @@ struct ShopListView: View {
 
 /// S19 Pro Lifetime: mua một lần (non-consumable), khôi phục mua. Giá lấy từ App Store.
 struct ProView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
 
     var body: some View {
         ScrollView {
@@ -236,7 +236,7 @@ struct ProView: View {
 
 /// S20 (phần Backup): xuất JSON formatVersion=1; khôi phục có kiểm tra/xem trước/xác nhận/bản an toàn.
 struct BackupView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var shareFile: ShareableFile?
     @State private var showImporter = false
     @State private var pendingRestore: BackupFile?
@@ -345,7 +345,7 @@ struct BackupView: View {
 
 /// Thông tin cửa hàng hiển thị trên phiếu/PDF.
 struct ShopProfileView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var name = ""
     @State private var address = ""
     @State private var phone = ""
@@ -356,8 +356,7 @@ struct ShopProfileView: View {
         Form {
             Section("Thông tin in trên phiếu") {
                 TextField("Tên cửa hàng", text: $name)
-                TextField("Địa chỉ", text: $address, axis: .vertical)
-                    .lineLimit(2...3)
+                CompatMultilineTextField(placeholder: "Địa chỉ", text: $address, lineRange: 2...3)
                 TextField("Số điện thoại", text: $phone)
                     .keyboardType(.phonePad)
             }
@@ -382,7 +381,7 @@ struct ShopProfileView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Thông tin cửa hàng")
         .onAppear {
             name = store.currentShop?.name ?? ""
@@ -408,7 +407,7 @@ struct ShopProfileView: View {
 /// Cấu hình tài khoản nhận VietQR offline. Chỉ chủ quầy sửa; nhân viên nhận bản đồng bộ chỉ đọc.
 /// Shop giữ được nhiều tài khoản; tài khoản "Đang dùng" là tài khoản tạo QR và đồng bộ sang nhân viên.
 struct PaymentAccountView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     // Một sheet duy nhất theo enum: hai modifier .sheet trên cùng một view
     // (item + isPresented) khiến sheet thứ hai không trình bày được trên iOS —
     // chạm "Thêm tài khoản nhận tiền" không mở form và không có log.
@@ -456,7 +455,7 @@ struct PaymentAccountView: View {
                                     .foregroundStyle(AppTheme.palette.textPrimary)
                                 Text("\(account.maskedAccountNumber) · \(account.accountName)")
                                     .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
-                                Text("Mã BIN \(account.bankBin)").font(.caption.monospaced())
+                                Text("Mã BIN \(account.bankBin)").font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(AppTheme.palette.textSecondary)
                             }
                             Spacer()
@@ -537,10 +536,10 @@ struct PaymentAccountView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Thanh toán VietQR")
         .sheet(item: $activeSheet) { sheet in
-            NavigationStack {
+            CompatNavigationView {
                 PaymentAccountEditorView(account: sheet.account) { savedMessage in
                     message = savedMessage
                     errorText = nil
@@ -572,7 +571,7 @@ struct PaymentAccountView: View {
 
 /// Thêm/sửa một tài khoản nhận VietQR: chọn ngân hàng (tìm kiếm được), số tài khoản, chủ tài khoản.
 struct PaymentAccountEditorView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     var account: PaymentAccountConfig?
     var onSaved: (String) -> Void
@@ -620,7 +619,7 @@ struct PaymentAccountEditorView: View {
                                  : effectiveBankName)
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.palette.selectedText)
                             if !effectiveBin.isEmpty {
-                                Text("Mã BIN \(effectiveBin)").font(.caption.monospaced())
+                                Text("Mã BIN \(effectiveBin)").font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(AppTheme.palette.textSecondary)
                             }
                         }
@@ -685,7 +684,7 @@ struct PaymentAccountEditorView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle(account == nil ? "Thêm tài khoản" : "Sửa tài khoản")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -694,7 +693,7 @@ struct PaymentAccountEditorView: View {
         }
         .onAppear(perform: load)
         .sheet(isPresented: $showBankPicker) {
-            NavigationStack {
+            CompatNavigationView {
                 BankPickerView(selectedBin: useCustomBank ? nil : selectedBin) { choice in
                     switch choice {
                     case .listed(let bank):

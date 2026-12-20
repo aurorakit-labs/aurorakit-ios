@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// S05 Danh mục sản phẩm. Tìm kiếm debounce ~200ms, hủy truy vấn cũ.
 struct ProductListView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     var onStartSelling: () -> Void
     @State private var searchText = ""
     @State private var showHidden = false
@@ -144,7 +144,7 @@ struct ProductListView: View {
             }
             .listStyle(.plain)
             .searchable(text: $searchText, prompt: "Tìm tên hoặc mã vạch")
-            .onChange(of: searchText) { _, newValue in
+            .onChange(of: searchText) { newValue in
                 searchTask?.cancel()
                 searchTask = Task {
                     try? await Task.sleep(nanoseconds: 200_000_000)
@@ -152,7 +152,7 @@ struct ProductListView: View {
                     store.reloadProducts(search: newValue, includeHidden: showHidden)
                 }
             }
-            .onChange(of: showHidden) { _, newValue in
+            .onChange(of: showHidden) { newValue in
                 store.reloadProducts(search: searchText, includeHidden: newValue)
             }
 
@@ -178,11 +178,11 @@ struct ProductListView: View {
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .add:
-                NavigationStack { ProductEditView(existing: nil) }
+                CompatNavigationView { ProductEditView(existing: nil) }
             case .bulkImport:
-                NavigationStack { BulkImportView() }
+                CompatNavigationView { BulkImportView() }
             case .scanTarget(let target):
-                NavigationStack {
+                CompatNavigationView {
                     switch target {
                     case .edit(let item):
                         ProductEditView(existing: item)
@@ -191,7 +191,7 @@ struct ProductListView: View {
                     }
                 }
             case .catalogScanner:
-            NavigationStack {
+            CompatNavigationView {
                 ZStack {
                     BarcodeScannerView(
                         onCode: { code in
@@ -295,7 +295,7 @@ struct ProductListView: View {
 
 /// S06 Thêm/sửa sản phẩm (Thông tin sản phẩm). Lỗi trùng mã hiển thị tại trường mã.
 struct ProductEditView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     var existing: ProductWithBarcode?
     /// Mã vạch điền sẵn khi thêm mới bằng quét mã ở màn Sản phẩm.
@@ -324,8 +324,7 @@ struct ProductEditView: View {
                     .frame(minHeight: AppTheme.minTouch)
                     .accessibilityLabel("Tên sản phẩm")
                 if let nameError { fieldError(nameError) }
-                TextField("Mô tả (không bắt buộc)", text: $productDescription, axis: .vertical)
-                    .lineLimit(1...3)
+                CompatMultilineTextField(placeholder: "Mô tả (không bắt buộc)", text: $productDescription, lineRange: 1...3)
                     .frame(minHeight: AppTheme.minTouch)
                     .accessibilityLabel("Mô tả sản phẩm")
                 MoneyField(title: "Giá bán", vnd: $priceVnd, errorText: priceError)
@@ -380,7 +379,7 @@ struct ProductEditView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle(existing == nil ? "Thêm sản phẩm" : "Thông tin sản phẩm")
         .onAppear {
             if let existing {
@@ -397,10 +396,10 @@ struct ProductEditView: View {
             switch sheet {
             case .label:
                 if let existing {
-                    NavigationStack { LabelView(item: existing) }
+                    CompatNavigationView { LabelView(item: existing) }
                 }
             case .barcodeScanner:
-            NavigationStack {
+            CompatNavigationView {
                 ZStack {
                     BarcodeScannerView(
                         onCode: { code in
@@ -468,7 +467,7 @@ struct ProductEditView: View {
 
 /// S07 Tạo/xem tem: Code128 hoặc QR, xuất PNG/PDF.
 struct LabelView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     var item: ProductWithBarcode
     @State private var useQR = false
     @State private var copies = 1
@@ -568,7 +567,7 @@ final class ShareFileItemSource: NSObject, UIActivityItemSource {
 /// Nhập sản phẩm theo lô: chỉ theo file mẫu CSV của app (domain-v1 §20).
 /// Tải mẫu → điền bằng Excel/Sheets → chọn file → xem trước → nhập.
 struct BulkImportView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var showFileImporter = false
     @State private var parseResult: BulkImportParseResult?
@@ -625,7 +624,7 @@ struct BulkImportView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.name).font(.body.weight(.medium))
                                 Text(row.barcode.map { "Mã: \($0)" } ?? "Không có mã vạch")
-                                    .font(.caption.monospaced())
+                                    .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(AppTheme.palette.textSecondary)
                             }
                             Spacer()

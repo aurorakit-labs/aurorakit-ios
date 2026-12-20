@@ -3,12 +3,12 @@ import UIKit
 
 /// S01 Chào mừng → S02 Tạo cửa hàng. Nhân viên có thể tham gia quầy có sẵn (S15/S16).
 struct OnboardingView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @State private var showCreateShop = false
     @State private var showJoinShop = false
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationView {
             VStack(spacing: AppTheme.space24) {
                 Spacer()
                 Image(systemName: "storefront.fill")
@@ -40,10 +40,10 @@ struct OnboardingView: View {
             }
             .padding(AppTheme.space24)
             .background(AppTheme.palette.appBackground)
-            .navigationDestination(isPresented: $showCreateShop) {
+            .compatNavigationDestination(isPresented: $showCreateShop) {
                 CreateShopView()
             }
-            .navigationDestination(isPresented: $showJoinShop) {
+            .compatNavigationDestination(isPresented: $showJoinShop) {
                 FindShopView()
             }
         }
@@ -52,7 +52,7 @@ struct OnboardingView: View {
 
 /// S02 Tạo cửa hàng. Dữ liệu mẫu (fixture Minh Anh) chỉ seed khi người dùng chọn.
 struct CreateShopView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var useDemoData = false
@@ -200,7 +200,7 @@ struct CreateShopView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Tạo cửa hàng")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -229,7 +229,7 @@ struct CreateShopView: View {
             Text(alertMessage(alert))
         }
         .sheet(isPresented: $showPro) {
-            NavigationStack { ProView() }
+            CompatNavigationView { ProView() }
         }
     }
 }
