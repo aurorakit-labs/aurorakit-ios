@@ -197,6 +197,8 @@ struct JoinShopView: View {
 
 /// S17 Thiết bị / Quầy chung: host mở quầy (Pro), mã mời, xác nhận thiết bị, thu hồi.
 struct DevicesView: View {
+    /// Mã mời phóng theo cỡ chữ trợ năng (Dynamic Type), giữ 44pt ở cỡ mặc định.
+    @ScaledMetric(relativeTo: .largeTitle) private var codeSize: CGFloat = 44
     @EnvironmentObject private var store: AppStore
     @State private var devices: [DeviceRecord] = []
     @State private var errorText: String?
@@ -214,7 +216,7 @@ struct DevicesView: View {
                             Text("Mã mời cho nhân viên")
                                 .font(.subheadline).foregroundStyle(AppTheme.palette.textSecondary)
                             Text(code)
-                                .font(.system(size: 44, weight: .bold).monospacedDigit())
+                                .font(.system(size: codeSize, weight: .bold).monospacedDigit())
                                 .foregroundStyle(AppTheme.palette.textPrimary)
                                 .accessibilityLabel("Mã mời \(code)")
                             Text("Còn \(store.hostService.inviteSecondsLeft) giây. Mã không dùng làm mật khẩu lâu dài.")

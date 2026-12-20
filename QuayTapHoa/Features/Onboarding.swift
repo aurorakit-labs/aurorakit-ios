@@ -7,12 +7,15 @@ struct OnboardingView: View {
     @State private var showCreateShop = false
     @State private var showJoinShop = false
 
+    /// Logo phóng theo cỡ chữ trợ năng (Dynamic Type), giữ 64pt ở cỡ mặc định.
+    @ScaledMetric(relativeTo: .largeTitle) private var logoSize: CGFloat = 64
+
     var body: some View {
         CompatNavigationView {
             VStack(spacing: AppTheme.space24) {
                 Spacer()
                 Image(systemName: "storefront.fill")
-                    .font(.system(size: 64))
+                    .font(.system(size: logoSize))
                     .foregroundStyle(AppTheme.palette.primaryButton)
                 VStack(spacing: AppTheme.space8) {
                     Text("Quầy Tạp Hóa")
