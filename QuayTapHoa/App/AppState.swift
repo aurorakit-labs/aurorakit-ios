@@ -1,13 +1,12 @@
 import Foundation
 import SwiftUI
-import Observation
+import Combine
 import Network
 
-/// Trạng thái hiển thị toàn app (@MainActor, Observation). Màn hình gọi AppStore,
+/// Trạng thái hiển thị toàn app (@MainActor, ObservableObject để chạy iOS 15). Màn hình gọi AppStore,
 /// AppStore gọi repository/dịch vụ nền tảng. Offline-first: mọi luồng bán chạy không cần mạng.
 @MainActor
-@Observable
-final class AppStore {
+final class AppStore: ObservableObject {
     // Hạ tầng
     let repo: StoreRepository
     let storeKit: StoreKitService
@@ -17,29 +16,29 @@ final class AppStore {
     let databasePath: String
 
     // Trạng thái
-    var shops: [Shop] = []
-    var currentShop: Shop?
-    var role: Role = .owner
-    var cart: Cart?
-    var cartLines: [CartLine] = []
-    var products: [ProductWithBarcode] = []
-    var pendingOutboxCount: Int = 0
-    var todayRevenue: StoreRepository.DayRevenue?
+    @Published var shops: [Shop] = []
+    @Published var currentShop: Shop?
+    @Published var role: Role = .owner
+    @Published var cart: Cart?
+    @Published var cartLines: [CartLine] = []
+    @Published var products: [ProductWithBarcode] = []
+    @Published var pendingOutboxCount: Int = 0
+    @Published var todayRevenue: StoreRepository.DayRevenue?
     /// Tài khoản nhận VietQR đang dùng (tạo QR + đồng bộ LAN).
-    var paymentAccount: PaymentAccountConfig?
+    @Published var paymentAccount: PaymentAccountConfig?
     /// Mọi tài khoản nhận tiền của shop hiện tại, đang dùng đứng đầu.
-    var paymentAccounts: [PaymentAccountConfig] = []
-    var errorMessage: String?
+    @Published var paymentAccounts: [PaymentAccountConfig] = []
+    @Published var errorMessage: String?
     /// Tên cửa hàng vừa tạo thành công; RootView hiện popup xác nhận rồi xóa.
-    var shopCreatedNotice: String?
-    var isReady = false
+    @Published var shopCreatedNotice: String?
+    @Published var isReady = false
     /// True khi không mở được DB trên đĩa và app phải chạy tạm bằng DB trong bộ nhớ (dữ liệu không được lưu).
-    var databaseFallbackToMemory = false
+    @Published var databaseFallbackToMemory = false
 
     // Luồng quét/giỏ
-    var unknownCode: String?
-    var pricePrompt: PricePrompt?
-    var lastReceipt: Receipt?
+    @Published var unknownCode: String?
+    @Published var pricePrompt: PricePrompt?
+    @Published var lastReceipt: Receipt?
 
     struct PricePrompt: Identifiable {
         var id: String { line.id }
@@ -96,6 +95,15 @@ final class AppStore {
         self.hostService = LANHostService(repo: repo)
         self.clientService = LANClientService(repo: repo)
         self.printService = PrintService(repo: repo)
+        storeKit.objectWillChange
+            .sink { [weak self] _ in Task { @MainActor in self?.objectWillChange.send() } }
+            .store(in: &cancellables)
+        hostService.objectWillChange
+            .sink { [weak self] _ in Task { @MainActor in self?.objectWillChange.send() } }
+            .store(in: &cancellables)
+        clientService.objectWillChange
+            .sink { [weak self] _ in Task { @MainActor in self?.objectWillChange.send() } }
+            .store(in: &cancellables)
         if let savedRole = KeychainStore.get(KeychainStore.deviceRoleKey), let role = Role(rawValue: savedRole) {
             self.role = role
         }
@@ -499,6 +507,9 @@ final class AppStore {
     }
 
     private var autoSyncTask: Task<Void, Never>?
+    /// Chuyển tiếp objectWillChange của dịch vụ lồng nhau (StoreKit/LAN) để view
+    /// quan sát AppStore vẫn cập nhật khi các dịch vụ này đổi trạng thái.
+    private var cancellables: Set<AnyCancellable> = []
 
     /// Quầy nhân viên tự gửi đơn về máy chủ: khi còn đơn chờ, app tự tìm quầy chủ
     /// trong Wi-Fi (tối đa ~5 giây mỗi lượt) rồi đồng bộ; chưa gửi hết thì thử lại
@@ -676,15 +687,21 @@ final class AppStore {
     // MARK: - Live Activity "Đang bán hàng" (chủ shop chủ động bật/tắt)
 
     /// Live Activity đang chạy cho shop hiện tại hay không (đồng bộ khi mở Trang chủ).
-    var sellingActivityActive = false
+    @Published var sellingActivityActive = false
 
     func refreshSellingActivityState() {
+        // iOS 15 không có Live Activity: thẻ luôn tắt, Trang chủ ẩn thẻ bật/tắt.
+        guard #available(iOS 16.1, *) else {
+            sellingActivityActive = false
+            return
+        }
         sellingActivityActive = SellingActivityManager.activeActivity?.attributes.shopId == currentShop?.id
             && SellingActivityManager.isActive
     }
 
     /// Bật/tắt thẻ "Đang bán hàng" trên màn hình khóa. Chỉ chủ quầy (nhân viên không thấy doanh thu).
     func toggleSellingActivity() {
+        guard #available(iOS 16.1, *) else { return }
         guard !isStaff, let shop = currentShop else { return }
         if SellingActivityManager.isActive {
             SellingActivityManager.endAll()
@@ -705,7 +722,7 @@ final class AppStore {
     // MARK: - Deep link widget
 
     /// Bộ đếm yêu cầu mở màn Doanh thu từ widget (RootView/HomeView quan sát để điều hướng).
-    var revenueDeepLinkRequest = 0
+    @Published var revenueDeepLinkRequest = 0
 
     func handleDeepLink(_ url: URL) {
         // Chỉ nhận đúng hai dạng link của widget: quaytaphoa://shop/<id> và
