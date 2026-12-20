@@ -1,6 +1,6 @@
 import WidgetKit
 import SwiftUI
-import Intents
+import AppIntents
 
 /// Widget doanh thu/số đơn (page Figma 08 — ngoài S23).
 /// Home Screen: doanh thu hôm nay + biểu đồ 7 ngày + sản phẩm bán chạy, nền gradient Aqua.
@@ -103,6 +103,12 @@ struct WidgetSnapshotData: Codable {
 enum WidgetDataStore {
     static let appGroupId = "group.com.tuanld.quaytaphoa.app"
     static let snapshotKey = "widgetSnapshot"
+    static let hideAmountsKey = "widgetHideAmounts"
+
+    /// Chủ shop bật "Ẩn số tiền trên widget" trong Cài đặt của app (ghi qua App Group).
+    static func hideAmounts() -> Bool {
+        UserDefaults(suiteName: appGroupId)?.bool(forKey: hideAmountsKey) ?? false
+    }
 
     static func load() -> WidgetSnapshotData? {
         guard FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) != nil,
@@ -214,12 +220,18 @@ struct RevenueEntry: TimelineEntry {
     var hideAmounts = false
 }
 
-/// Cấu hình widget qua IntentConfiguration (INIntent): chủ shop tự ẩn số
-/// tiền trên màn hình khóa/màn hình chính (giữ số đơn và tên shop) khi không
-/// muốn người xung quanh đọc doanh thu. Dùng INIntent thay AppIntent vì
-/// AppIntentConfiguration trong app extension chỉ có từ iOS 17, còn extension
-/// giữ mức tối thiểu iOS 16.1. Intent khai báo ở RevenueConfiguration.intentdefinition.
-struct RevenueProvider: IntentTimelineProvider {
+/// Hai đường cấu hình widget theo phiên bản iOS (extension tối thiểu 16.1):
+/// - iOS 17+: AppIntentConfiguration như bản gốc trước PR #19 — nhấn giữ
+///   widget, chọn "Ẩn số tiền" cho từng widget; công tắc trong Cài đặt của
+///   app (App Group) ẩn thêm cho mọi widget.
+/// - iOS 16.1–16.x: StaticConfiguration (AppIntentConfiguration trong app
+///   extension chỉ có từ iOS 17) — ẩn số tiền bằng công tắc trong Cài đặt
+///   của app, ghi qua App Group (WidgetDataStore.hideAmounts).
+/// Không dùng INIntent: codegen intentdefinition qua XcodeGen không sinh
+/// được lớp intent trên CI (lỗi PR #19 lượt 4). Hàm makeWidgetConfiguration
+/// rẽ nhánh theo #available là mẫu type-erased Apple khuyến nghị cho
+/// widget hỗ trợ cả hai thế hệ cấu hình.
+struct RevenueProvider: TimelineProvider {
     func placeholder(in context: Context) -> RevenueEntry {
         RevenueEntry(date: Date(), snapshot: WidgetSnapshotData(
             shopId: "", shopName: "Quầy Tạp Hóa", businessDate: "",
@@ -229,15 +241,46 @@ struct RevenueProvider: IntentTimelineProvider {
             topProductName: "Mì Hảo Hảo", topProductQuantity: 5))
     }
 
-    func getSnapshot(for configuration: RevenueConfigurationIntent, in context: Context, completion: @escaping (RevenueEntry) -> Void) {
-        completion(RevenueEntry(date: Date(), snapshot: WidgetDataStore.load(), hideAmounts: configuration.hideAmounts?.boolValue ?? false))
+    func getSnapshot(in context: Context, completion: @escaping (RevenueEntry) -> Void) {
+        completion(RevenueEntry(date: Date(), snapshot: WidgetDataStore.load(), hideAmounts: WidgetDataStore.hideAmounts()))
     }
 
-    func getTimeline(for configuration: RevenueConfigurationIntent, in context: Context, completion: @escaping (Timeline<RevenueEntry>) -> Void) {
-        let entry = RevenueEntry(date: Date(), snapshot: WidgetDataStore.load(), hideAmounts: configuration.hideAmounts?.boolValue ?? false)
+    func getTimeline(in context: Context, completion: @escaping (Timeline<RevenueEntry>) -> Void) {
+        let entry = RevenueEntry(date: Date(), snapshot: WidgetDataStore.load(), hideAmounts: WidgetDataStore.hideAmounts())
         // App gọi reloadAllTimelines sau mỗi commit/nhận đơn; refresh nền mỗi 30 phút.
         let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date()
         completion(Timeline(entries: [entry], policy: .after(next)))
+    }
+}
+
+/// Cấu hình nhấn giữ widget (chỉ iOS 17+): chủ shop tự ẩn số tiền trên màn
+/// hình khóa/màn hình chính (hiện "Đã ẩn số liệu") cho từng widget.
+@available(iOS 17.0, *)
+struct RevenueWidgetIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Doanh thu hôm nay"
+    static var description = IntentDescription("Chọn ẩn số tiền nếu không muốn hiện doanh thu trên widget.")
+
+    @Parameter(title: "Ẩn số tiền", default: false)
+    var hideAmounts: Bool
+}
+
+@available(iOS 17.0, *)
+struct RevenueAppIntentProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> RevenueEntry {
+        RevenueProvider().placeholder(in: context)
+    }
+
+    func snapshot(for configuration: RevenueWidgetIntent, in context: Context) async -> RevenueEntry {
+        RevenueEntry(date: Date(), snapshot: WidgetDataStore.load(),
+                     hideAmounts: configuration.hideAmounts || WidgetDataStore.hideAmounts())
+    }
+
+    func timeline(for configuration: RevenueWidgetIntent, in context: Context) async -> Timeline<RevenueEntry> {
+        let entry = RevenueEntry(date: Date(), snapshot: WidgetDataStore.load(),
+                                 hideAmounts: configuration.hideAmounts || WidgetDataStore.hideAmounts())
+        // App gọi reloadAllTimelines sau mỗi commit/nhận đơn; refresh nền mỗi 30 phút.
+        let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date()
+        return Timeline(entries: [entry], policy: .after(next))
     }
 }
 
@@ -555,14 +598,28 @@ struct RevenueWidgetView: View {
 }
 
 struct RevenueWidget: Widget {
-    var body: some WidgetConfiguration {
-        IntentConfiguration(kind: "QuayTapHoaRevenueWidget", intent: RevenueConfigurationIntent.self, provider: RevenueProvider()) { entry in
-            RevenueWidgetView(entry: entry)
-                .widgetContainerBackground()
+    /// Rẽ nhánh cấu hình theo phiên bản iOS: 17+ giữ nhấn giữ ẩn số tiền
+    /// (AppIntentConfiguration), 16.1–16.x dùng widget tĩnh + công tắc
+    /// trong Cài đặt của app. Mẫu type-erased theo tài liệu WidgetKit.
+    func makeWidgetConfiguration() -> some WidgetConfiguration {
+        if #available(iOS 17.0, *) {
+            return AppIntentConfiguration(kind: "QuayTapHoaRevenueWidget", intent: RevenueWidgetIntent.self, provider: RevenueAppIntentProvider()) { entry in
+                RevenueWidgetView(entry: entry)
+                    .widgetContainerBackground()
+            }
+        } else {
+            return StaticConfiguration(kind: "QuayTapHoaRevenueWidget", provider: RevenueProvider()) { entry in
+                RevenueWidgetView(entry: entry)
+                    .widgetContainerBackground()
+            }
         }
-        .configurationDisplayName("Doanh thu hôm nay")
-        .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy trên màn hình chính; doanh thu và số đơn trên màn hình khóa. Nhấn giữ widget để ẩn số tiền.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+    }
+
+    var body: some WidgetConfiguration {
+        makeWidgetConfiguration()
+            .configurationDisplayName("Doanh thu hôm nay")
+            .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy trên màn hình chính; doanh thu và số đơn trên màn hình khóa. Ẩn số tiền bằng cách nhấn giữ widget (iOS 17+) hoặc trong Cài đặt của app.")
+            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline, .accessoryCircular])
     }
 }
 
