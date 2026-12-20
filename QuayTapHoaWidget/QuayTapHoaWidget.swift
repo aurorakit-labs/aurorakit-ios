@@ -563,13 +563,25 @@ struct RevenueWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "QuayTapHoaRevenueWidget", intent: RevenueWidgetIntent.self, provider: RevenueProvider()) { entry in
             RevenueWidgetView(entry: entry)
-                .containerBackground(for: .widget) {
-                    WidgetPalette.background
-                }
+                .widgetContainerBackground()
         }
         .configurationDisplayName("Doanh thu hôm nay")
         .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy trên màn hình chính; doanh thu và số đơn trên màn hình khóa. Nhấn giữ widget để ẩn số tiền.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+    }
+}
+
+extension View {
+    /// containerBackground là iOS 17; iOS 16.1 dùng nền thường cùng gradient.
+    @ViewBuilder
+    func widgetContainerBackground() -> some View {
+        if #available(iOS 17.0, *) {
+            containerBackground(for: .widget) {
+                WidgetPalette.background
+            }
+        } else {
+            background(WidgetPalette.background)
+        }
     }
 }
 
@@ -733,129 +745,163 @@ private func updatedClock(_ ms: Int64) -> String {
 }
 
 // MARK: - Preview Lock Screen (tên shop dài, doanh thu lớn, chưa có đơn)
+// Dùng PreviewProvider thay #Preview (macro #Preview cần deployment iOS 17;
+// extension giữ mức tối thiểu iOS 16.1). Nội dung preview giữ nguyên dữ liệu cũ.
 
-#Preview("Lock Screen — tên dài, doanh thu lớn", as: .accessoryRectangular) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-14",
-        revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
-        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
-        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
-        topProductName: "Mì Hảo Hảo", topProductQuantity: 40))
+private func previewEntry(_ snapshot: WidgetSnapshotData, hideAmounts: Bool = false) -> RevenueEntry {
+    RevenueEntry(date: .now, snapshot: snapshot, hideAmounts: hideAmounts)
 }
 
-#Preview("Lock Screen — chưa có đơn", as: .accessoryRectangular) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
-        revenueVnd: 0, orderCount: 0, updatedAtUtc: 1_765_570_000_000))
+struct RevenueWidgetLockLongName_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-14",
+            revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
+            dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+            dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+            topProductName: "Mì Hảo Hảo", topProductQuantity: 40)), familyOverride: .accessoryRectangular)
+            .previewContext(WidgetPreviewContext(family: .accessoryRectangular))
+            .previewDisplayName("Lock Screen — tên dài, doanh thu lớn")
+    }
 }
 
-#Preview("Lock Screen — doanh thu tỷ", as: .accessoryRectangular) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Siêu thị mini An Bình", businessDate: "2026-12-14",
-        revenueVnd: 1_250_000_000, orderCount: 312, updatedAtUtc: 1_765_570_000_000,
-        dailyRevenues: [900_000_000, 1_100_000_000, 850_000_000, 1_000_000_000, 1_050_000_000, 1_180_000_000, 1_250_000_000],
-        dailyOrderCounts: [240, 280, 210, 260, 275, 300, 312]))
+struct RevenueWidgetLockEmpty_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
+            revenueVnd: 0, orderCount: 0, updatedAtUtc: 1_765_570_000_000)), familyOverride: .accessoryRectangular)
+            .previewContext(WidgetPreviewContext(family: .accessoryRectangular))
+            .previewDisplayName("Lock Screen — chưa có đơn")
+    }
 }
 
-#Preview("Lock Screen — dữ liệu cũ", as: .accessoryRectangular) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
-        revenueVnd: 6_000_000, orderCount: 2,
-        updatedAtUtc: Int64(Date().addingTimeInterval(-3 * 3600).timeIntervalSince1970 * 1000),
-        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 5_500_000, 6_000_000],
-        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 2],
-        yesterdaySameTimeRevenueVnd: 5_000_000))
+struct RevenueWidgetLockTy_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Siêu thị mini An Bình", businessDate: "2026-12-14",
+            revenueVnd: 1_250_000_000, orderCount: 312, updatedAtUtc: 1_765_570_000_000,
+            dailyRevenues: [900_000_000, 1_100_000_000, 850_000_000, 1_000_000_000, 1_050_000_000, 1_180_000_000, 1_250_000_000],
+            dailyOrderCounts: [240, 280, 210, 260, 275, 300, 312])), familyOverride: .accessoryRectangular)
+            .previewContext(WidgetPreviewContext(family: .accessoryRectangular))
+            .previewDisplayName("Lock Screen — doanh thu tỷ")
+    }
 }
 
-#Preview("Màn hình chính cỡ vừa — biểu đồ 7 ngày", as: .systemMedium) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
-        revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
-        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
-        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
-        topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
-        yesterdaySameTimeRevenueVnd: 5_900_000))
+struct RevenueWidgetLockStale_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
+            revenueVnd: 6_000_000, orderCount: 2,
+            updatedAtUtc: Int64(Date().addingTimeInterval(-3 * 3600).timeIntervalSince1970 * 1000),
+            dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 5_500_000, 6_000_000],
+            dailyOrderCounts: [9, 12, 0, 15, 11, 18, 2],
+            yesterdaySameTimeRevenueVnd: 5_000_000)), familyOverride: .accessoryRectangular)
+            .previewContext(WidgetPreviewContext(family: .accessoryRectangular))
+            .previewDisplayName("Lock Screen — dữ liệu cũ")
+    }
 }
 
-#Preview("Lock Screen — ẩn số tiền", as: .accessoryRectangular) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-15",
-        revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
-        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
-        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
-        topProductName: "Mì Hảo Hảo", topProductQuantity: 40), hideAmounts: true)
+struct RevenueWidgetMedium_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-14",
+            revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
+            dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+            dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+            topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
+            yesterdaySameTimeRevenueVnd: 5_900_000)), familyOverride: .systemMedium)
+            .widgetContainerBackground()
+            .previewContext(WidgetPreviewContext(family: .systemMedium))
+            .previewDisplayName("Màn hình chính cỡ vừa — biểu đồ 7 ngày")
+    }
+}
+
+struct RevenueWidgetLockHidden_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-15",
+            revenueVnd: 7_200_000, orderCount: 24, updatedAtUtc: 1_765_570_000_000,
+            dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+            dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+            topProductName: "Mì Hảo Hảo", topProductQuantity: 40), hideAmounts: true), familyOverride: .accessoryRectangular)
+            .previewContext(WidgetPreviewContext(family: .accessoryRectangular))
+            .previewDisplayName("Lock Screen — ẩn số tiền")
+    }
 }
 
 // Preview dạng View (không phải Widget) để đặt được cỡ chữ trợ năng qua
 // environment; khung 172×76 chỉ là giàn preview mô phỏng ô accessoryRectangular.
-#Preview("Lock Screen — cỡ chữ hệ thống lớn (chống cắt nội dung)") {
-    RevenueWidgetView(entry: RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-19",
-        revenueVnd: 1_250_000_000, orderCount: 312,
-        updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
-        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
-        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
-        topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
-        yesterdaySameTimeRevenueVnd: 5_900_000)), familyOverride: .accessoryRectangular)
-        .environment(\.dynamicTypeSize, .accessibility3)
-        .frame(width: 172, height: 76)
-}
-
-#Preview("Live Activity — khung máy nhỏ, tên dài, tiền tỷ, chữ trợ năng") {
-    SellingActivityLockView(
-        attributes: SellingActivityAttributes(shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", timezoneId: "Asia/Ho_Chi_Minh"),
-        state: SellingActivityAttributes.ContentState(
+struct RevenueWidgetLockAccessibility_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-19",
             revenueVnd: 1_250_000_000, orderCount: 312,
             updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
             dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
-            businessDate: "2026-12-19"))
-        .background(WidgetPalette.cardBackground)
-        .environment(\.dynamicTypeSize, .accessibility3)
-        .frame(height: 150)
+            dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+            topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
+            yesterdaySameTimeRevenueVnd: 5_900_000)), familyOverride: .accessoryRectangular)
+            .environment(\.dynamicTypeSize, .accessibility3)
+            .frame(width: 172, height: 76)
+            .previewDisplayName("Lock Screen — cỡ chữ hệ thống lớn (chống cắt nội dung)")
+    }
 }
 
-#Preview("Live Activity — khung máy lớn") {
-    SellingActivityLockView(
-        attributes: SellingActivityAttributes(shopId: "s1", shopName: "Tạp hóa Minh Anh", timezoneId: "Asia/Ho_Chi_Minh"),
-        state: SellingActivityAttributes.ContentState(
+struct SellingActivitySmall_Previews: PreviewProvider {
+    static var previews: some View {
+        SellingActivityLockView(
+            attributes: SellingActivityAttributes(shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", timezoneId: "Asia/Ho_Chi_Minh"),
+            state: SellingActivityAttributes.ContentState(
+                revenueVnd: 1_250_000_000, orderCount: 312,
+                updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
+                dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+                businessDate: "2026-12-19"))
+            .background(WidgetPalette.cardBackground)
+            .environment(\.dynamicTypeSize, .accessibility3)
+            .frame(height: 150)
+            .previewDisplayName("Live Activity — khung máy nhỏ, tên dài, tiền tỷ, chữ trợ năng")
+    }
+}
+
+struct SellingActivityLarge_Previews: PreviewProvider {
+    static var previews: some View {
+        SellingActivityLockView(
+            attributes: SellingActivityAttributes(shopId: "s1", shopName: "Tạp hóa Minh Anh", timezoneId: "Asia/Ho_Chi_Minh"),
+            state: SellingActivityAttributes.ContentState(
+                revenueVnd: 7_200_000, orderCount: 24,
+                updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
+                dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
+                businessDate: "2026-12-19"))
+            .background(WidgetPalette.cardBackground)
+            .frame(height: 220)
+            .previewDisplayName("Live Activity — khung máy lớn")
+    }
+}
+
+struct RevenueWidgetLarge_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-15",
             revenueVnd: 7_200_000, orderCount: 24,
             updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
             dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
-            businessDate: "2026-12-19"))
-        .background(WidgetPalette.cardBackground)
-        .frame(height: 220)
+            dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
+            topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
+            yesterdaySameTimeRevenueVnd: 5_900_000)), familyOverride: .systemLarge)
+            .widgetContainerBackground()
+            .previewContext(WidgetPreviewContext(family: .systemLarge))
+            .previewDisplayName("Thẻ lớn — doanh thu + 7 cột")
+    }
 }
 
-#Preview("Thẻ lớn — doanh thu + 7 cột", as: .systemLarge) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh — Chi nhánh Nguyễn Trãi", businessDate: "2026-12-15",
-        revenueVnd: 7_200_000, orderCount: 24,
-        updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000),
-        dailyRevenues: [3_100_000, 4_200_000, 0, 5_800_000, 4_700_000, 6_100_000, 7_200_000],
-        dailyOrderCounts: [9, 12, 0, 15, 11, 18, 24],
-        topProductName: "Mì Hảo Hảo", topProductQuantity: 40,
-        yesterdaySameTimeRevenueVnd: 5_900_000))
-}
-
-#Preview("Thẻ lớn — chưa có đơn, ẩn tiền", as: .systemLarge) {
-    RevenueWidget()
-} timeline: {
-    RevenueEntry(date: .now, snapshot: WidgetSnapshotData(
-        shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-15",
-        revenueVnd: 0, orderCount: 0,
-        updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000)), hideAmounts: true)
+struct RevenueWidgetLargeEmptyHidden_Previews: PreviewProvider {
+    static var previews: some View {
+        RevenueWidgetView(entry: previewEntry(WidgetSnapshotData(
+            shopId: "s1", shopName: "Tạp hóa Minh Anh", businessDate: "2026-12-15",
+            revenueVnd: 0, orderCount: 0,
+            updatedAtUtc: Int64(Date().timeIntervalSince1970 * 1000)), hideAmounts: true), familyOverride: .systemLarge)
+            .widgetContainerBackground()
+            .previewContext(WidgetPreviewContext(family: .systemLarge))
+            .previewDisplayName("Thẻ lớn — chưa có đơn, ẩn tiền")
+    }
 }
