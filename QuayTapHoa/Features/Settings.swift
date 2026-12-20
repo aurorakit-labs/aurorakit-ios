@@ -512,7 +512,7 @@ struct PaymentAccountView: View {
                 if !store.isStaff {
                     Button {
                         #if DEBUG
-                        Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "VietQR")
+                        Logger(subsystem: "com.tuanid.quaytaphoa.app", category: "VietQR")
                             .info("Chạm Thêm tài khoản nhận tiền: mở form tạo tài khoản")
                         #endif
                         activeSheet = .create
