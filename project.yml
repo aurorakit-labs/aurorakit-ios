@@ -52,7 +52,11 @@ targets:
     dependencies:
       - package: GRDB
         product: GRDB
+      # ActivityKit từ iOS 16.1, không tồn tại trên iOS 15: weak-link để
+      # dyld không giết app lúc mở trên máy iOS 15 (guard #available chỉ
+      # chặn lời gọi API, không chặn dyld nạp thư viện).
       - sdk: ActivityKit.framework
+        weak: true
       - target: QuayTapHoaWidget
         embed: true
   QuayTapHoaWidget:
