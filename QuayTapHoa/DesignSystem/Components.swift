@@ -299,7 +299,8 @@ struct EmptyStateView: View {
     var body: some View {
         VStack(spacing: AppTheme.space12) {
             Image(systemName: systemImage)
-                .font(.system(size: iconSize))
+                .resizable().scaledToFit()
+                .frame(width: iconSize, height: iconSize)
                 .foregroundStyle(AppTheme.palette.textSecondary)
             Text(title).font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
             Text(message)
