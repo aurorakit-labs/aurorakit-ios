@@ -3,7 +3,7 @@
 # Secrets cần có trong repo (Settings → Secrets and variables → Actions):
 #   ASC_API_KEY_ID     — Key ID của App Store Connect API key (10 ký tự)
 #   ASC_API_ISSUER_ID  — Issuer ID (UUID ở đầu trang Integrations)
-#   ASC_API_KEY_P8     — nội dung file .p8 mã hoá base64 (base64 -i AuthKey_XXXX.p8)
+#   ASC_API_KEY_P8     — nội dung file .p8 (PEM gốc hoặc base64 đều được)
 # Team ID 599L37744U là thông tin công khai (nằm trong AASA của Universal Links) nên để thẳng tại đây.
 name: TestFlight
 
@@ -44,7 +44,12 @@ jobs:
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
-          printf '%s' "$ASC_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey.p8"
+          # Chap nhan ca PEM goc lan base64 cua file .p8.
+          if printf '%s' "$ASC_API_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$ASC_API_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          else
+            printf '%s' "$ASC_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey.p8"
+          fi
           chmod 600 "$RUNNER_TEMP/asc/AuthKey.p8"
 
       - name: Archive (ký tự động qua API key)
