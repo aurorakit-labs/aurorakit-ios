@@ -171,6 +171,8 @@ enum WidgetPalette {
 /// Chiều cao thích nghi theo không gian được cấp (minHeight…maxHeight), không cố định:
 /// khi khung chật, biểu đồ tự thấp xuống để nhường chỗ cho doanh thu và số đơn.
 struct RevenueBars: View {
+    /// Nhãn ngày phóng theo cỡ chữ trợ năng, giữ 8pt ở cỡ mặc định.
+    @ScaledMetric(relativeTo: .caption2) private var labelSize: CGFloat = 8
     var values: [Int64]
     var barColor: Color = WidgetPalette.barMuted
     var todayColor: Color = WidgetPalette.barToday
@@ -191,7 +193,7 @@ struct RevenueBars: View {
                             .frame(height: max(4, barArea * CGFloat(value) / CGFloat(maxValue)))
                         if showLabels {
                             Text(dayLabel(offsetFromToday: values.count - 1 - index))
-                                .font(.system(size: 8, weight: index == values.count - 1 ? .bold : .regular))
+                                .font(.system(size: labelSize, weight: index == values.count - 1 ? .bold : .regular))
                                 .foregroundStyle(index == values.count - 1 ? .white : WidgetPalette.softWhite)
                         }
                     }
@@ -258,7 +260,7 @@ struct RevenueProvider: TimelineProvider {
 @available(iOS 17.0, *)
 struct RevenueWidgetIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Doanh thu hôm nay"
-    static var description = IntentDescription("Chọn ẩn số tiền nếu không muốn hiện doanh thu trên widget.")
+    static var description = IntentDescription("Chọn ẩn số tiền nếu không muốn hiện doanh thu trên widget. Số tiền chỉ hiện lại khi tắt ở cả nhấn giữ widget và công tắc trong Cài đặt của app.")
 
     @Parameter(title: "Ẩn số tiền", default: false)
     var hideAmounts: Bool
@@ -286,6 +288,9 @@ struct RevenueAppIntentProvider: AppIntentTimelineProvider {
 
 struct RevenueWidgetView: View {
     @Environment(\.widgetFamily) private var environmentFamily
+
+    /// Doanh thu lớn phóng theo cỡ chữ trợ năng, giữ 40pt ở cỡ mặc định.
+    @ScaledMetric(relativeTo: .largeTitle) private var revenueSize: CGFloat = 40
     var entry: RevenueEntry
     /// Chỉ preview dạng View dùng: `\.widgetFamily` là khóa environment chỉ đọc,
     /// không đặt được qua `.environment`, nên preview truyền family qua tham số này.
@@ -415,7 +420,7 @@ struct RevenueWidgetView: View {
                     .lineLimit(1).fixedSize()
             }
             Text(moneyFull(snapshot.revenueVnd))
-                .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(size: revenueSize, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
                 .widgetAccentable()
             HStack(spacing: 8) {
@@ -699,11 +704,29 @@ struct SellingActivityLockView: View {
     // gọn (biểu đồ thấp, bỏ hàng phụ), tối thiểu (chỉ doanh thu + số đơn).
     // Doanh thu và số đơn luôn hiện đủ; biểu đồ và thông tin phụ rút gọn trước.
     // Không chiều cao cố định cho thẻ, không padding âm.
+    /// Qua ngày kinh doanh mà app chưa kịp kết thúc thẻ (iOS 16.1 không có
+    /// staleDate): thẻ tự hiện trạng thái đã kết thúc thay cho doanh thu hôm
+    /// qua, đúng lời hứa "tự tắt khi hết ngày" ở Trang chủ.
+    private var isPastBusinessDay: Bool {
+        guard !state.businessDate.isEmpty else { return false }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: attributes.timezoneId) ?? .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: Date()) > state.businessDate
+    }
+
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            fullView
-            compactView
-            minimalView
+        Group {
+            if isPastBusinessDay {
+                endedView
+            } else {
+                ViewThatFits(in: .vertical) {
+                    fullView
+                    compactView
+                    minimalView
+                }
+            }
         }
         .padding(12)
         .overlay(
@@ -711,6 +734,24 @@ struct SellingActivityLockView: View {
                 .stroke(WidgetPalette.mint.opacity(0.32), lineWidth: 1)
         )
         .widgetURL(URL(string: "quaytaphoa://shop/\(attributes.shopId)/revenue"))
+    }
+
+    private var endedView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Đã kết thúc · \(attributes.shopName)")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color(red: 0.659, green: 0.914, blue: 0.867)) // #A8E9DD
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Text("Ngày bán đã kết thúc")
+                .font(.system(.title2, design: .rounded).bold())
+                .foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.5)
+            Text("Mở app để bắt đầu ngày mới")
+                .font(.caption)
+                .foregroundStyle(Color(red: 0.702, green: 0.835, blue: 0.808)) // #B3D5CE
+                .lineLimit(1)
+        }
     }
 
     private var shopLine: some View {
