@@ -4,10 +4,10 @@ Widget hiển thị tên cửa hàng, doanh thu hôm nay, số đơn và giờ c
 
 ## Điều kiện bắt buộc: App Group phải hiệu lực
 
-Widget đọc dữ liệu qua App Group `group.com.tuanld.quaytaphoa.app`. Nếu App Group chưa được ký đúng, widget chỉ hiện "Mở app để xem doanh thu hôm nay" mãi.
+Widget đọc dữ liệu qua App Group `group.com.tuanid.quaytaphoa.app`. Nếu App Group chưa được ký đúng, widget chỉ hiện "Mở app để xem doanh thu hôm nay" mãi.
 
 1. Kéo nhánh mới nhất về, chạy `xcodegen generate`, mở project trong Xcode.
-2. Chọn target **QuayTapHoa** → Signing & Capabilities: chọn đúng Team, mục App Groups có `group.com.tuanld.quaytaphoa.app` và đã tick.
+2. Chọn target **QuayTapHoa** → Signing & Capabilities: chọn đúng Team, mục App Groups có `group.com.tuanid.quaytaphoa.app` và đã tick.
 3. Chọn target **QuayTapHoaWidget** → làm y hệt: cùng Team, cùng App Group đã tick.
 4. Chạy app (Run) lên iPhone thật một lần. Nếu trước đó đã cài bản ký sai Team/App Group, xóa app rồi cài lại.
 

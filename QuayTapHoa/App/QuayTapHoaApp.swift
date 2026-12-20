@@ -14,6 +14,11 @@ struct QuayTapHoaApp: App {
                 .onOpenURL { url in
                     store.handleDeepLink(url)
                 }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL {
+                        store.handleDeepLink(url)
+                    }
+                }
         }
     }
 }

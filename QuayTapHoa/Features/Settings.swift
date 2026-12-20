@@ -73,7 +73,7 @@ struct SettingsView: View {
                         .onChange(of: hideWidgetAmounts) { newValue in
                             WidgetSnapshotWriter.hideAmounts = newValue
                         }
-                    Text("Bật khi không muốn người xung quanh đọc doanh thu trên màn hình khóa/màn hình chính: mọi widget hiện \"Đã ẩn số liệu\" thay cho số tiền và số đơn. Trên iOS 17 trở lên còn ẩn riêng từng widget bằng cách nhấn giữ widget.")
+                    Text("Bật khi không muốn người xung quanh đọc doanh thu trên màn hình khóa/màn hình chính: mọi widget hiện \"Đã ẩn số liệu\" thay cho số tiền và số đơn. Trên iOS 17 trở lên còn ẩn riêng từng widget bằng cách nhấn giữ widget. Số tiền chỉ hiện lại khi tắt ở cả hai chỗ: nhấn giữ widget và công tắc này.")
                         .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 }
             }
@@ -178,11 +178,15 @@ struct ShopListView: View {
 struct ProView: View {
     @EnvironmentObject private var store: AppStore
 
+    /// Icon vương miện phóng theo cỡ chữ trợ năng (Dynamic Type), giữ 52pt ở cỡ mặc định.
+    @ScaledMetric(relativeTo: .largeTitle) private var crownSize: CGFloat = 52
+
     var body: some View {
         ScrollView {
             VStack(spacing: AppTheme.space16) {
                 Image(systemName: "crown.fill")
-                    .font(.system(size: 52))
+                    .resizable().scaledToFit()
+                    .frame(width: crownSize, height: crownSize)
                     .foregroundStyle(AppTheme.palette.accentOrange)
                 Text("Pro Lifetime")
                     .font(.largeTitle.bold()).foregroundStyle(AppTheme.palette.textPrimary)
@@ -508,7 +512,7 @@ struct PaymentAccountView: View {
                 if !store.isStaff {
                     Button {
                         #if DEBUG
-                        Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "VietQR")
+                        Logger(subsystem: "com.tuanid.quaytaphoa.app", category: "VietQR")
                             .info("Chạm Thêm tài khoản nhận tiền: mở form tạo tài khoản")
                         #endif
                         activeSheet = .create

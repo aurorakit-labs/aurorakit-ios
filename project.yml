@@ -3,7 +3,7 @@
 # The generated QuayTapHoa.xcodeproj is NOT tracked; CI regenerates it.
 name: QuayTapHoa
 options:
-  bundleIdPrefix: com.tuanld.quaytaphoa
+  bundleIdPrefix: com.tuanid.quaytaphoa
   # Khớp Xcode hiện hành để hết warning "Update to recommended settings" sau mỗi lần xcodegen generate.
   xcodeVersion: "26.0"
   deploymentTarget:
@@ -34,7 +34,7 @@ targets:
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.tuanid.quaytaphoa.app
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
@@ -49,10 +49,18 @@ targets:
         # Team ID lấy từ biến môi trường khi chạy xcodegen, xem docs/signing.md.
         # Chạy: QTH_DEVELOPMENT_TEAM=<Team ID> xcodegen generate
         DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
+        # Swift autolink (import ActivityKit) có thể link mạnh dù đã đặt
+        # Weak ở Link Binary: ép weak ở tầng linker cho target app 15.0.
+        # Bước CI otool kiểm tra LC_LOAD_WEAK_DYLIB sau mỗi build.
+        OTHER_LDFLAGS: "-weak_framework ActivityKit"
     dependencies:
       - package: GRDB
         product: GRDB
+      # ActivityKit từ iOS 16.1, không tồn tại trên iOS 15: weak-link để
+      # dyld không giết app lúc mở trên máy iOS 15 (guard #available chỉ
+      # chặn lời gọi API, không chặn dyld nạp thư viện).
       - sdk: ActivityKit.framework
+        weak: true
       - target: QuayTapHoaWidget
         embed: true
   QuayTapHoaWidget:
@@ -65,7 +73,7 @@ targets:
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.widget
+        PRODUCT_BUNDLE_IDENTIFIER: com.tuanid.quaytaphoa.app.widget
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
@@ -87,7 +95,7 @@ targets:
       - path: QuayTapHoaTests
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.tuanid.quaytaphoa.app.tests
         DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
         SWIFT_VERSION: "5.0"
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"
@@ -104,7 +112,7 @@ targets:
       - path: QuayTapHoaUITests
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.tuanid.quaytaphoa.app.uitests
         DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
         SWIFT_VERSION: "5.0"
         IPHONEOS_DEPLOYMENT_TARGET: "15.0"

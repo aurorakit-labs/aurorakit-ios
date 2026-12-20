@@ -4,7 +4,7 @@ import WidgetKit
 /// Ghi snapshot cho WidgetKit qua App Group và yêu cầu widget cập nhật sau commit/nhận đơn.
 /// Lock Screen mặc định ẩn tiền (widget xử lý ở phía extension).
 enum WidgetSnapshotWriter {
-    static let appGroupId = "group.com.tuanld.quaytaphoa.app"
+    static let appGroupId = "group.com.tuanid.quaytaphoa.app"
     static let snapshotKey = "widgetSnapshot"
     static let hideAmountsKey = "widgetHideAmounts"
 

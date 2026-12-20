@@ -142,7 +142,7 @@ struct HomeView: View {
                 MoneyText(vnd: summary.revenueVnd, font: .moneyTotal())
                 RevenueDeltaText(summary: summary)
                 HStack(spacing: AppTheme.space16) {
-                    Label("\(summary.paidOrderCount) đơn đã thanh toán", systemImage: "receipt")
+                    Label("\(summary.paidOrderCount) đơn đã thanh toán", systemImage: AppSymbol.receipt)
                     Label("TB \(Money.format(summary.averageOrderVnd))/đơn", systemImage: "divide.circle")
                     if summary.cancelledCount > 0 {
                         Label("\(summary.cancelledCount) đơn hủy", systemImage: "xmark.circle")

@@ -95,14 +95,17 @@ final class AppStore: ObservableObject {
         self.hostService = LANHostService(repo: repo)
         self.clientService = LANClientService(repo: repo)
         self.printService = PrintService(repo: repo)
+        // Cả ba service đều @MainActor nên objectWillChange phát trên main:
+        // chuyển tiếp đồng bộ để view nhận thông báo trước khi giá trị đổi
+        // (Task hop làm thông báo trễ một nhịp, alert cặp máy hiện chậm).
         storeKit.objectWillChange
-            .sink { [weak self] _ in Task { @MainActor in self?.objectWillChange.send() } }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
             .store(in: &cancellables)
         hostService.objectWillChange
-            .sink { [weak self] _ in Task { @MainActor in self?.objectWillChange.send() } }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
             .store(in: &cancellables)
         clientService.objectWillChange
-            .sink { [weak self] _ in Task { @MainActor in self?.objectWillChange.send() } }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.objectWillChange.send() } }
             .store(in: &cancellables)
         if let savedRole = KeychainStore.get(KeychainStore.deviceRoleKey), let role = Role(rawValue: savedRole) {
             self.role = role
@@ -725,11 +728,21 @@ final class AppStore: ObservableObject {
     @Published var revenueDeepLinkRequest = 0
 
     func handleDeepLink(_ url: URL) {
-        // Chỉ nhận đúng hai dạng link của widget: quaytaphoa://shop/<id> và
-        // quaytaphoa://shop/<id>/revenue. Shop phải tồn tại trên máy này;
-        // link lạ bị bỏ qua, không thực hiện hành động nào khác.
-        guard url.scheme == "quaytaphoa", url.host == "shop" else { return }
-        let parts = url.pathComponents.filter { $0 != "/" }
+        // Chỉ nhận link mở shop của widget, hai dạng tương đương:
+        // quaytaphoa://shop/<id>[/revenue] (scheme riêng) và
+        // https://aurorakit-labs.github.io/app/shop/<id>[/revenue]
+        // (Universal Link, xem docs/universal-links.md). Shop phải tồn tại
+        // trên máy này; link lạ bị bỏ qua, không thực hiện hành động nào khác.
+        let parts: [String]
+        if url.scheme == "quaytaphoa", url.host == "shop" {
+            parts = url.pathComponents.filter { $0 != "/" }
+        } else if url.scheme == "https", url.host == "aurorakit-labs.github.io" {
+            let webParts = url.pathComponents.filter { $0 != "/" }
+            guard webParts.count >= 2, webParts[0] == "app", webParts[1] == "shop" else { return }
+            parts = Array(webParts.dropFirst(2))
+        } else {
+            return
+        }
         guard let shopId = parts.first, parts.count <= 2,
               let shop = shops.first(where: { $0.id == shopId }) else { return }
         selectShop(shop)

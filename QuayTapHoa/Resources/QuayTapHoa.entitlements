@@ -4,7 +4,11 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.tuanld.quaytaphoa.app</string>
+		<string>group.com.tuanid.quaytaphoa.app</string>
+	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:aurorakit-labs.github.io</string>
 	</array>
 </dict>
 </plist>

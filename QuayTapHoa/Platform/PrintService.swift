@@ -483,7 +483,7 @@ enum ESCPOSDriver {
     /// Xuất ảnh phiếu trước khi mã hóa ESC/POS (chỉ bản Debug) để đối chiếu
     /// ảnh nguồn với bản in: Documents/DebugReceipts/receipt-<ms>.png, giữ 20 file mới nhất.
     private static func exportDebugReceiptImage(_ image: UIImage, width: Int, height: Int, bytesPerRow: Int) {
-        let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "ReceiptDebug")
+        let log = Logger(subsystem: "com.tuanid.quaytaphoa.app", category: "ReceiptDebug")
         let blocks = (height + rasterBandRows - 1) / rasterBandRows
         log.info("Ảnh phiếu trước mã hóa: \(width) dot, \(bytesPerRow) byte/dòng, cao \(height) dot, \(blocks) khối GS v 0")
         guard let png = image.pngData(),
@@ -712,7 +712,7 @@ enum LANPrinterDiscoveryState: Equatable {
 final class LANPrinterDiscovery: NSObject, NetServiceDelegate {
     static let serviceTypes = ["_pdl-datastream._tcp", "_ipp._tcp", "_printer._tcp"]
 
-    private let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "PrinterDiscovery")
+    private let log = Logger(subsystem: "com.tuanid.quaytaphoa.app", category: "PrinterDiscovery")
     private var browsers: [NWBrowser] = []
     private var resolving: [NetService] = []
     /// Khóa "tên|loại" của dịch vụ đã đưa vào danh sách, để gỡ khi dịch vụ biến mất.
@@ -1232,7 +1232,7 @@ final class BLEPrinterTransport: NSObject, CBCentralManagerDelegate, CBPeriphera
 /// không tự tạo hồ sơ này nên không ảnh hưởng kiểm thử máy in thật.
 @MainActor
 final class LANPrinterTransport {
-    private let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "PrinterLAN")
+    private let log = Logger(subsystem: "com.tuanid.quaytaphoa.app", category: "PrinterLAN")
 
     func send(data: Data, host: String?, port: Int64) async -> Result<Void, PrintTransportError> {
         let trimmedHost = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

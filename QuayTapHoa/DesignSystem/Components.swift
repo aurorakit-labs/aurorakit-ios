@@ -1,4 +1,18 @@
 import SwiftUI
+import UIKit
+
+/// Tên SF Symbol có dự phòng cho iOS 15: symbol ra đời sau iOS 15 khiến
+/// Image(systemName:) vẽ khoảng trống trên máy iOS 15.
+enum AppSymbol {
+    static func name(_ preferred: String, fallback: String) -> String {
+        UIImage(systemName: preferred) != nil ? preferred : fallback
+    }
+
+    static var receipt: String { name("receipt", fallback: "doc.text") }
+    static var printerWarning: String {
+        name("printer.trianglebadge.exclamationmark", fallback: "exclamationmark.triangle.fill")
+    }
+}
 
 /// Component dùng chung: nút chính (mỗi màn một nút chính rõ), trường nhập, dòng sản phẩm,
 /// thanh tổng tiền, stepper số lượng, trạng thái. Vùng chạm tối thiểu 44pt.
@@ -279,10 +293,14 @@ struct EmptyStateView: View {
     var buttonTitle: String? = nil
     var action: (() -> Void)? = nil
 
+    /// Icon phóng theo cỡ chữ trợ năng (Dynamic Type), giữ 44pt ở cỡ mặc định.
+    @ScaledMetric(relativeTo: .largeTitle) private var iconSize: CGFloat = 44
+
     var body: some View {
         VStack(spacing: AppTheme.space12) {
             Image(systemName: systemImage)
-                .font(.system(size: 44))
+                .resizable().scaledToFit()
+                .frame(width: iconSize, height: iconSize)
                 .foregroundStyle(AppTheme.palette.textSecondary)
             Text(title).font(.headline).foregroundStyle(AppTheme.palette.textPrimary)
             Text(message)

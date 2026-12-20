@@ -6,7 +6,7 @@ import Combine
 /// Mất Pro vẫn đọc được phiếu/đơn đã lưu (domain-v1 mục 7) — chỉ khóa tính năng Pro mới.
 @MainActor
 final class StoreKitService: ObservableObject {
-    static let proProductId = "com.tuanld.quaytaphoa.app.pro"
+    static let proProductId = "com.tuanid.quaytaphoa.app.pro"
 
     // StoreKit.Product, không phải model Product của app (trùng tên).
     @Published private(set) var product: StoreKit.Product?

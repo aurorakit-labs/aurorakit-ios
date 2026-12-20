@@ -68,6 +68,38 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee xcodebuild-test.log
 
+      - name: Verify ActivityKit is weak-linked on device binary (app must launch on iOS 15)
+        run: |
+          # Binary simulator link khac binary thiet bi (khong co load command
+          # ActivityKit nao) nen phai kiem tra binary iphoneos — thu dyld nap
+          # tren may iOS 15 that.
+          # Release: ban Debug tach code sang QuayTapHoa.debug.dylib nen binary
+          # chinh chi la launcher mong, khong thay load command cua app.
+          xcodebuild build \
+            -project QuayTapHoa.xcodeproj \
+            -scheme QuayTapHoa \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd-device" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -5
+          APP_BIN=$(find "$RUNNER_TEMP/dd-device" -path "*Release-iphoneos/QuayTapHoa.app/QuayTapHoa" -type f | head -1)
+          if [ -z "$APP_BIN" ]; then echo "Device app binary not found"; exit 1; fi
+          echo "Device app binary: $APP_BIN"
+          echo "--- otool -L ---"
+          otool -L "$APP_BIN"
+          echo "--- Load commands referencing ActivityKit ---"
+          otool -l "$APP_BIN" | grep -A3 -B2 "ActivityKit" || echo "(no ActivityKit load command found)"
+          echo "--- Undefined ActivityKit symbols (nm -u) ---"
+          nm -u "$APP_BIN" 2>/dev/null | grep -i "activitykit" | head -20 || echo "(none)"
+          LOAD=$(otool -l "$APP_BIN" | grep -B2 "ActivityKit.framework/ActivityKit" | grep -oE "LC_LOAD_WEAK_DYLIB|LC_LOAD_DYLIB" | head -1)
+          echo "ActivityKit load command: ${LOAD:-<none>}"
+          if [ "$LOAD" != "LC_LOAD_WEAK_DYLIB" ]; then
+            echo "::error::ActivityKit must be weak-linked so the app launches on iOS 15 (found: ${LOAD:-<none>})"
+            exit 1
+          fi
+
       - name: Report test summary
         if: always()
         run: |

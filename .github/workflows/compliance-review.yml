@@ -17,7 +17,9 @@ concurrency:
 jobs:
   compliance:
     name: Compliance guard (App Store / Google Play)
-    runs-on: ubuntu-latest
+    # macos: guard doi chieu entitlement ban Release qua project.pbxproj;
+    # repo nay sinh project bang XcodeGen nen phai generate truoc khi quet.
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - name: Checkout app
@@ -31,6 +33,11 @@ jobs:
 
       - name: Move playbook outside scan tree
         run: mv .compliance "$RUNNER_TEMP/compliance"
+
+      - name: Generate Xcode project (XcodeGen)
+        run: |
+          brew install xcodegen
+          QTH_DEVELOPMENT_TEAM=599L37744U xcodegen generate
 
       - name: Run compliance guard
         id: guard

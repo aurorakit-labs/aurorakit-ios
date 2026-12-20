@@ -147,7 +147,10 @@ struct RootView: View {
                 }
                 .listStyle(.sidebar)
                 .navigationTitle("Quầy Tạp Hóa")
-                detailContent(for: sidebarSelection ?? .home)
+                // Placeholder để trống: sidebarSelection mặc định .home nên
+                // destination của link đã là detail; đặt detailContent ở đây
+                // tạo HomeView thứ hai cùng nhận deep link widget → push trùng.
+                EmptyView()
             }
             .tint(AppTheme.palette.primaryButton)
         }

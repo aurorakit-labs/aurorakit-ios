@@ -20,24 +20,27 @@ struct SellingFlowView: View {
     /// iOS 15 không có NavigationStack(path:): chuỗi NavigationLink(isActive:)
     /// theo từng bước, binding suy ra từ cùng mảng path/Step như trước.
     /// "Đơn mới"/"Tiếp tục quét" xóa path → tắt mọi link, quay về màn Quét.
+    /// Setter chỉ TRỪ bước của mình (idempotent): NavigationLink ghi false về
+    /// binding khi màn bị pop — kể cả pop do path vừa bị xóa — nên setter gán
+    /// tiền tố sẽ bật lại màn đã pop (Đơn mới từ Bill quay lại Thanh toán).
     private var cartActive: Binding<Bool> {
         Binding(
             get: { path.contains(.cart) },
-            set: { if $0 { path = [.cart] } else { path.removeAll() } }
+            set: { if $0 { if path.isEmpty { path = [.cart] } } else { path.removeAll() } }
         )
     }
 
     private var checkoutActive: Binding<Bool> {
         Binding(
             get: { path.contains(.checkout) },
-            set: { if $0 { path = [.cart, .checkout] } else { path = [.cart] } }
+            set: { if $0 { if !path.contains(.checkout) { path = [.cart, .checkout] } } else { path = path.filter { $0 == .cart } } }
         )
     }
 
     private var billActive: Binding<Bool> {
         Binding(
             get: { path.contains { if case .bill = $0 { return true }; return false } },
-            set: { if !$0 { path = [.cart, .checkout] } }
+            set: { if !$0 { path.removeAll { if case .bill = $0 { return true }; return false } } }
         )
     }
 
@@ -113,7 +116,7 @@ struct SellingFlowView: View {
                 onGoHome()
             })
         } else {
-            EmptyStateView(systemImage: "receipt", title: "Chưa có phiếu",
+            EmptyStateView(systemImage: AppSymbol.receipt, title: "Chưa có phiếu",
                            message: "Hoàn tất thanh toán để xem phiếu bán hàng.")
         }
     }
@@ -122,6 +125,8 @@ struct SellingFlowView: View {
 /// S08 Quét mã: camera + nhập mã thủ công + thanh giỏ tạm tính.
 /// iPad: khi phần nội dung >= 720pt, giỏ hiện cạnh vùng quét.
 struct ScanView: View {
+    /// Icon "chưa có quyền camera" phóng theo cỡ chữ trợ năng, giữ 40pt ở cỡ mặc định.
+    @ScaledMetric(relativeTo: .largeTitle) private var deniedIconSize: CGFloat = 40
     @EnvironmentObject private var store: AppStore
     var onOpenCart: () -> Void
     @State private var manualCode = ""
@@ -168,7 +173,8 @@ struct ScanView: View {
             if cameraDenied {
                 VStack(spacing: AppTheme.space12) {
                     Image(systemName: "camera.slash.fill")
-                        .font(.system(size: 40))
+                        .resizable().scaledToFit()
+                        .frame(width: deniedIconSize, height: deniedIconSize)
                         .foregroundStyle(AppTheme.palette.accentOrange)
                     Text("Chưa có quyền camera")
                         .font(.headline).foregroundStyle(.white)
@@ -797,7 +803,7 @@ struct BillView: View {
                 CompatNavigationView {
                     VStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: AppTheme.space4) {
-                            Label(printerSetupReason, systemImage: "printer.trianglebadge.exclamationmark")
+                            Label(printerSetupReason, systemImage: AppSymbol.printerWarning)
                                 .font(.headline)
                                 .foregroundStyle(AppTheme.palette.textPrimary)
                             Text("Tìm và kết nối máy in bill để in phiếu này. Kết nối xong phiếu sẽ tự in; bỏ qua thì phiếu chưa được in.")
@@ -1039,7 +1045,7 @@ struct BillView: View {
     private var printStatus: some View {
         if printJob == nil, store.defaultPrinterProfile() == nil {
             VStack(spacing: AppTheme.space4) {
-                StatusBadge(text: "Chưa kết nối máy in", systemImage: "printer.trianglebadge.exclamationmark", color: AppTheme.palette.accentOrange)
+                StatusBadge(text: "Chưa kết nối máy in", systemImage: AppSymbol.printerWarning, color: AppTheme.palette.accentOrange)
                 Text("Bấm In bill để tìm và kết nối máy in bill.")
                     .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
             }

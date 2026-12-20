@@ -1,7 +1,7 @@
 # Kiểm thử chức năng Pro (StoreKit)
 
-Sản phẩm Pro: `com.tuanld.quaytaphoa.app.pro` (non-consumable, mua một lần).
-App Bundle ID: `com.tuanld.quaytaphoa.app`.
+Sản phẩm Pro: `com.tuanid.quaytaphoa.app.pro` (non-consumable, mua một lần).
+App Bundle ID: `com.tuanid.quaytaphoa.app`.
 
 ## Cách 1 — Test local bằng Xcode (không cần App Store Connect)
 
@@ -22,9 +22,9 @@ TestFlight/App Store sẽ dùng store thật.
 
 ## Cách 2 — Test sandbox thật trên App Store Connect
 
-1. Tạo app trên App Store Connect với Bundle ID `com.tuanld.quaytaphoa.app`.
+1. App trên App Store Connect: bản ghi "Quầy Tạp Hóa" (Bundle ID `com.tuanid.quaytaphoa.app`, Apple ID 6849853302) đã tạo 20/12/2026.
 2. Tạo In-App Purchase non-consumable với Product ID
-   `com.tuanld.quaytaphoa.app.pro`, điền giá và localization vi-VN.
+   `com.tuanid.quaytaphoa.app.pro`, điền giá và localization vi-VN.
 3. Tạo Sandbox Tester (Users and Access → Sandbox Testers).
 4. Trên iPhone: Settings → App Store → Sandbox Account → đăng nhập tester.
 5. Để dùng sandbox thay vì cấu hình local: Edit Scheme → Run → Options →
