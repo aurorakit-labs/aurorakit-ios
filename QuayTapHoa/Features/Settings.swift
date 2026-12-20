@@ -7,6 +7,7 @@ import os
 /// S20 Cài đặt / Backup: hub cài đặt — shop, Pro, quầy chung, máy in, sao lưu/khôi phục.
 struct SettingsView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var hideWidgetAmounts = WidgetSnapshotWriter.hideAmounts
 
     var body: some View {
         List {
@@ -62,6 +63,18 @@ struct SettingsView: View {
                         }
                     }
                     .frame(minHeight: AppTheme.minTouch)
+                }
+            }
+            if #available(iOS 16.1, *) {
+                Section("Widget") {
+                    Toggle("Ẩn số tiền trên widget", isOn: $hideWidgetAmounts)
+                        .frame(minHeight: AppTheme.minTouch)
+                        .accessibilityIdentifier("hideWidgetAmountsToggle")
+                        .onChange(of: hideWidgetAmounts) { newValue in
+                            WidgetSnapshotWriter.hideAmounts = newValue
+                        }
+                    Text("Bật khi không muốn người xung quanh đọc doanh thu trên màn hình khóa/màn hình chính: mọi widget hiện \"Đã ẩn số liệu\" thay cho số tiền và số đơn. Trên iOS 17 trở lên còn ẩn riêng từng widget bằng cách nhấn giữ widget.")
+                        .font(.caption).foregroundStyle(AppTheme.palette.textSecondary)
                 }
             }
             Section("Dữ liệu") {
