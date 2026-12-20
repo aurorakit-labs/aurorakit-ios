@@ -1,19 +1,18 @@
 import Foundation
 import StoreKit
-import Observation
+import Combine
 
 /// StoreKit 2: Pro mua một lần (non-consumable). Giá hiển thị lấy từ store.
 /// Mất Pro vẫn đọc được phiếu/đơn đã lưu (domain-v1 mục 7) — chỉ khóa tính năng Pro mới.
 @MainActor
-@Observable
-final class StoreKitService {
+final class StoreKitService: ObservableObject {
     static let proProductId = "com.tuanld.quaytaphoa.app.pro"
 
     // StoreKit.Product, không phải model Product của app (trùng tên).
-    private(set) var product: StoreKit.Product?
-    private(set) var isPro: Bool = false
-    private(set) var isLoading = false
-    var errorMessage: String?
+    @Published private(set) var product: StoreKit.Product?
+    @Published private(set) var isPro: Bool = false
+    @Published private(set) var isLoading = false
+    @Published var errorMessage: String?
 
     private var updatesTask: Task<Void, Never>?
     private let repo: StoreRepository

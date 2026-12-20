@@ -23,7 +23,10 @@ enum WidgetSnapshotWriter {
         }
         WidgetCenter.shared.reloadAllTimelines()
         // Live Activity "Đang bán hàng" (nếu chủ shop đã bật) nhận cùng snapshot này.
-        Task { @MainActor in SellingActivityManager.update(snapshot: snapshot) }
+        // iOS 15 không có Live Activity: ghi snapshot vẫn vô hại, chỉ bỏ qua cập nhật thẻ.
+        if #available(iOS 16.1, *) {
+            Task { @MainActor in SellingActivityManager.update(snapshot: snapshot) }
+        }
     }
 
     static func read() -> WidgetSnapshot? {

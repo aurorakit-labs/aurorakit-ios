@@ -5,6 +5,7 @@ import os
 /// Quản lý Live Activity "Đang bán hàng": chủ shop bật/tắt trong app.
 /// Cập nhật sau mỗi lần ghi widget snapshot (đơn mới, hủy đơn, nhận đơn LAN).
 /// Kết thúc khi tắt tay, đổi shop, hoặc sang ngày kinh doanh mới.
+@available(iOS 16.1, *)
 @MainActor
 enum SellingActivityManager {
     private static let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "SellingActivity")
