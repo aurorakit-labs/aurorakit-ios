@@ -51,11 +51,11 @@ Repo `aurorakit-labs/aurorakit-ios` → Settings → Secrets and variables → A
 File `.p8` là khóa riêng: không commit vào repo, không gửi qua chat/email thường;
 chỉ nạp vào GitHub Secrets rồi xoá bản tải về nếu không cần giữ.
 
-## Luồng nhánh testflight (chốt 20/12/2026)
+## Luồng nhánh testflight (chốt 21/12/2026)
 
-- Nhánh `testflight` là nhánh kiểm thử riêng: mọi thay đổi cần test trên máy thật đi vào nhánh này; mỗi lần đẩy lên `testflight`, workflow tự build + tải lên TestFlight (nhóm nội bộ "Nội bộ" nhận build tự động).
-- `main` giữ nguyên cho tới khi người dùng test xong và báo merge: khi đó mở/cập nhật PR `testflight` → `main`, CI xanh thật + rà soát sạch High/Medium rồi mới merge theo quyền người dùng cấp.
-- Sửa lỗi phát hiện lúc test: sửa thẳng trên nhánh `testflight` (đẩy lên là có build mới), không sửa trên main.
+- `main` là nơi code chính thức: mọi thay đổi vào main qua PR (CI xanh thật + rà soát sạch High/Medium, merge theo quyền người dùng cấp).
+- Nhánh `testflight` chỉ nhận code từ main: merge `main` → `testflight` để tạo build TestFlight; mỗi lần đẩy lên `testflight`, workflow tự build + tải lên TestFlight (nhóm nội bộ "Nội bộ" nhận build tự động).
+- Sửa lỗi phát hiện lúc test: sửa qua PR vào main trước, rồi đồng bộ main → testflight để có build mới.
 
 ## Chạy thử lần đầu
 
