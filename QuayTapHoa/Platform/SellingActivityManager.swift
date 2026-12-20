@@ -8,7 +8,7 @@ import os
 @available(iOS 16.1, *)
 @MainActor
 enum SellingActivityManager {
-    private static let log = Logger(subsystem: "com.tuanld.quaytaphoa.app", category: "SellingActivity")
+    private static let log = Logger(subsystem: "com.tuanid.quaytaphoa.app", category: "SellingActivity")
 
     static var isSupported: Bool {
         ActivityAuthorizationInfo().areActivitiesEnabled
