@@ -6,5 +6,9 @@
 	<array>
 		<string>group.com.tuanld.quaytaphoa.app</string>
 	</array>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:aurorakit-labs.github.io</string>
+	</array>
 </dict>
 </plist>
