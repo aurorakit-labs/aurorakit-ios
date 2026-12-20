@@ -180,7 +180,7 @@ struct ProductRow: View {
                 HStack(spacing: AppTheme.space8) {
                     if let barcode = item.barcode {
                         Label(barcode, systemImage: "barcode")
-                            .font(.caption.monospaced())
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(AppTheme.palette.textSecondary)
                     }
                     if item.product.isHidden {
@@ -344,13 +344,13 @@ struct MoneyField: View {
                 .overlay(RoundedRectangle(cornerRadius: AppTheme.radiusButton)
                     .stroke(errorText == nil ? AppTheme.palette.border : AppTheme.palette.error))
                 .focused($focused)
-                .onChange(of: text) { _, newValue in
+                .onChange(of: text) { newValue in
                     // Định dạng tiền ngay khi gõ (57.500), không đợi mất focus.
                     let formatted = Money.groupedInput(newValue)
                     vnd = Money.parse(formatted) ?? 0
                     if formatted != newValue { text = formatted }
                 }
-                .onChange(of: focused) { _, isFocused in
+                .onChange(of: focused) { isFocused in
                     if !isFocused { text = vnd == 0 ? "" : Money.format(vnd).replacingOccurrences(of: " đ", with: "") }
                 }
                 .accessibilityLabel(title)

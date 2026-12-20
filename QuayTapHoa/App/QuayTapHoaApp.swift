@@ -1,15 +1,15 @@
 import SwiftUI
 
-/// Quầy Tạp Hóa — app tính tiền tại quầy, offline-first (iOS/iPadOS 17+).
+/// Quầy Tạp Hóa — app tính tiền tại quầy, offline-first (iOS/iPadOS 15+; widget + Live Activity từ iOS 16.1).
 /// Điều hướng: 4 tab Trang chủ / Sản phẩm / Đơn hàng / Cài đặt (Figma V7).
 @main
 struct QuayTapHoaApp: App {
-    @State private var store = AppStore()
+    @StateObject private var store = AppStore()
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(store)
+                .environmentObject(store)
                 .task { await store.bootstrap() }
                 .onOpenURL { url in
                     store.handleDeepLink(url)

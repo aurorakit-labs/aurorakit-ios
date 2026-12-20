@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Luồng bán lõi: S08 Quét → S09 Giỏ → S10 Thanh toán → S11 Bill → Đơn mới hoặc về Trang chủ.
 struct SellingFlowView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     /// Đóng luồng bán và về tab Trang chủ (RootView cấp).
     var onGoHome: () -> Void = {}
@@ -17,35 +17,46 @@ struct SellingFlowView: View {
         case bill(orderId: String)
     }
 
+    /// iOS 15 không có NavigationStack(path:): chuỗi NavigationLink(isActive:)
+    /// theo từng bước, binding suy ra từ cùng mảng path/Step như trước.
+    /// "Đơn mới"/"Tiếp tục quét" xóa path → tắt mọi link, quay về màn Quét.
+    private var cartActive: Binding<Bool> {
+        Binding(
+            get: { path.contains(.cart) },
+            set: { if $0 { path = [.cart] } else { path.removeAll() } }
+        )
+    }
+
+    private var checkoutActive: Binding<Bool> {
+        Binding(
+            get: { path.contains(.checkout) },
+            set: { if $0 { path = [.cart, .checkout] } else { path = [.cart] } }
+        )
+    }
+
+    private var billActive: Binding<Bool> {
+        Binding(
+            get: { path.contains { if case .bill = $0 { return true }; return false } },
+            set: { if !$0 { path = [.cart, .checkout] } }
+        )
+    }
+
+    private var billOrderId: String? {
+        for step in path {
+            if case .bill(let orderId) = step { return orderId }
+        }
+        return nil
+    }
+
     var body: some View {
-        NavigationStack(path: $path) {
-            ScanView(onOpenCart: { path.append(.cart) })
-                .navigationDestination(for: Step.self) { step in
-                    switch step {
-                    case .cart:
-                        CartView(discountVnd: $discountVnd,
-                                 onCheckout: { path.append(.checkout) },
-                                 onContinueScanning: { path.removeAll() })
-                    case .checkout:
-                        CheckoutView(discountVnd: $discountVnd) { completed in
-                            receipt = completed
-                            path.append(.bill(orderId: completed.order.id))
-                        }
-                    case .bill(let orderId):
-                        if let resolved = receipt?.order.id == orderId ? receipt : (try? store.receipt(for: orderId)) {
-                            BillView(receipt: resolved, onNewOrder: {
-                                discountVnd = 0
-                                path.removeAll()
-                            }, onGoHome: {
-                                discountVnd = 0
-                                onGoHome()
-                            })
-                        } else {
-                            EmptyStateView(systemImage: "receipt", title: "Chưa có phiếu",
-                                           message: "Hoàn tất thanh toán để xem phiếu bán hàng.")
-                        }
+        CompatNavigationView {
+            ScanView(onOpenCart: { path = [.cart] })
+                .background(
+                    NavigationLink(destination: cartDestination, isActive: cartActive) {
+                        EmptyView()
                     }
-                }
+                    .hidden()
+                )
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Đóng") { dismiss() }
@@ -64,12 +75,54 @@ struct SellingFlowView: View {
             }
         }
     }
+
+    private var cartDestination: some View {
+        CartView(discountVnd: $discountVnd,
+                 onCheckout: { path = [.cart, .checkout] },
+                 onContinueScanning: { path.removeAll() })
+            .background(
+                NavigationLink(destination: checkoutDestination, isActive: checkoutActive) {
+                    EmptyView()
+                }
+                .hidden()
+            )
+    }
+
+    private var checkoutDestination: some View {
+        CheckoutView(discountVnd: $discountVnd) { completed in
+            receipt = completed
+            path = [.cart, .checkout, .bill(orderId: completed.order.id)]
+        }
+        .background(
+            NavigationLink(destination: billDestination, isActive: billActive) {
+                EmptyView()
+            }
+            .hidden()
+        )
+    }
+
+    @ViewBuilder
+    private var billDestination: some View {
+        if let orderId = billOrderId,
+           let resolved = receipt?.order.id == orderId ? receipt : (try? store.receipt(for: orderId)) {
+            BillView(receipt: resolved, onNewOrder: {
+                discountVnd = 0
+                path.removeAll()
+            }, onGoHome: {
+                discountVnd = 0
+                onGoHome()
+            })
+        } else {
+            EmptyStateView(systemImage: "receipt", title: "Chưa có phiếu",
+                           message: "Hoàn tất thanh toán để xem phiếu bán hàng.")
+        }
+    }
 }
 
 /// S08 Quét mã: camera + nhập mã thủ công + thanh giỏ tạm tính.
 /// iPad: khi phần nội dung >= 720pt, giỏ hiện cạnh vùng quét.
 struct ScanView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     var onOpenCart: () -> Void
     @State private var manualCode = ""
     @State private var cameraDenied = false
@@ -176,7 +229,7 @@ struct ScanView: View {
                 .background(AppTheme.palette.surface)
                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.radiusButton))
                 .accessibilityLabel("Tìm sản phẩm theo tên")
-                .onChange(of: searchText) { _, newValue in
+                .onChange(of: searchText) { newValue in
                     store.reloadProducts(search: newValue)
                 }
             // Vùng phản hồi giữ chiều cao cố định để danh sách giỏ không nhảy vị trí
@@ -227,7 +280,7 @@ struct ScanView: View {
         }
         .listStyle(.plain)
         .frame(minHeight: 160)
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
     }
 
     private var cartSidePanel: some View {
@@ -269,7 +322,7 @@ struct ScanView: View {
 
 /// Mã lạ: chủ thêm tên/giá ngay (domain-v1 mục 4).
 struct QuickAddProductView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     var code: String
     var onAdded: () -> Void
@@ -282,7 +335,7 @@ struct QuickAddProductView: View {
     private enum Field: Hashable { case name, description }
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationView {
             Form {
                 Section {
                     Text("Mã \(code) chưa có trong danh mục. Thêm nhanh để bán ngay.")
@@ -293,8 +346,7 @@ struct QuickAddProductView: View {
                         .submitLabel(.next)
                         .onSubmit { focusedField = .description }
                         .accessibilityLabel("Tên sản phẩm")
-                    TextField("Mô tả (không bắt buộc)", text: $productDescription, axis: .vertical)
-                        .lineLimit(1...3)
+                    CompatMultilineTextField(placeholder: "Mô tả (không bắt buộc)", text: $productDescription, lineRange: 1...3)
                         .frame(minHeight: AppTheme.minTouch)
                         .focused($focusedField, equals: .description)
                         .accessibilityLabel("Mô tả sản phẩm")
@@ -323,7 +375,7 @@ struct QuickAddProductView: View {
                 }
             }
             .dismissKeyboardOnTap()
-            .scrollDismissesKeyboard(.immediately)
+            .compatScrollDismissesKeyboard()
             .navigationTitle("Thêm sản phẩm mới")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -341,7 +393,7 @@ struct QuickAddProductView: View {
 
 /// S09 Giỏ hàng: chỉnh số lượng, giảm giá, tiếp tục quét.
 struct CartView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Binding var discountVnd: Int64
     var onCheckout: () -> Void
     var onContinueScanning: () -> Void
@@ -375,7 +427,7 @@ struct CartView: View {
                     }
                     Section("Giảm giá") {
                         MoneyField(title: "Giảm giá (VND)", vnd: $discountVnd, errorText: discountError)
-                            .onChange(of: discountVnd) { _, newValue in
+                            .onChange(of: discountVnd) { newValue in
                                 discountError = newValue > store.cartSubtotalVnd
                                     ? DomainError.discountExceedsSubtotal.userMessage : nil
                             }
@@ -412,7 +464,7 @@ struct CartView: View {
         }
         .background(AppTheme.palette.appBackground)
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Giỏ hàng")
     }
 }
@@ -420,7 +472,7 @@ struct CartView: View {
 /// S10 Thanh toán: tiền mặt/chuyển khoản, tiền khách đưa, tiền trả lại.
 /// Ghi rõ app không xác minh giao dịch ngân hàng — người bán xác nhận đã nhận đủ.
 struct CheckoutView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Binding var discountVnd: Int64
     var onCompleted: (Receipt) -> Void
     @State private var method: PaymentMethod = .cash
@@ -483,8 +535,7 @@ struct CheckoutView: View {
                     .textInputAutocapitalization(.words)
                 TextField("Số điện thoại", text: $customerPhone)
                     .keyboardType(.phonePad)
-                TextField("Ghi chú đơn hàng", text: $customerNote, axis: .vertical)
-                    .lineLimit(2...3)
+                CompatMultilineTextField(placeholder: "Ghi chú đơn hàng", text: $customerNote, lineRange: 2...3)
             }
 
             Section("Phương thức") {
@@ -538,10 +589,10 @@ struct CheckoutView: View {
                                 .frame(maxWidth: .infinity)
                                 .accessibilityLabel("Mã VietQR thanh toán")
                         }
-                        LabeledContent("Ngân hàng", value: config.bankName)
-                        LabeledContent("Chủ tài khoản", value: config.accountName)
-                        LabeledContent("Tài khoản", value: config.maskedAccountNumber)
-                        LabeledContent("Nội dung", value: reservedOrderCode ?? "Đang tạo mã đơn…")
+                        CompatLabeledContent("Ngân hàng", value: config.bankName)
+                        CompatLabeledContent("Chủ tài khoản", value: config.accountName)
+                        CompatLabeledContent("Tài khoản", value: config.maskedAccountNumber)
+                        CompatLabeledContent("Nội dung", value: reservedOrderCode ?? "Đang tạo mã đơn…")
                         SecondaryButton(title: isPrintingSlip ? "Đang in mã QR…" : "In mã QR cho khách", systemImage: "printer.fill") {
                             printPaymentSlip()
                         }
@@ -570,7 +621,7 @@ struct CheckoutView: View {
                         MoneyText(vnd: totalVnd, font: .money(.title3))
                     }
                     if let reservedOrderCode {
-                        LabeledContent("Nội dung chuyển khoản", value: reservedOrderCode)
+                        CompatLabeledContent("Nội dung chuyển khoản", value: reservedOrderCode)
                     }
                     Text("Kiểm tra tài khoản ngân hàng của bạn. Khi đã nhận đủ tiền, bấm nút \"Đã nhận tiền\" bên dưới để lưu đơn và xem phiếu ngay.")
                         .font(.subheadline)
@@ -599,11 +650,11 @@ struct CheckoutView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .scrollDismissesKeyboard(.immediately)
+        .compatScrollDismissesKeyboard()
         .navigationTitle("Thanh toán")
         .onAppear { reserveCodeIfNeeded() }
-        .onChange(of: method) { _, _ in reserveCodeIfNeeded() }
-        .onChange(of: store.cartLines.count) { _, _ in reservedOrderCode = nil; reserveCodeIfNeeded() }
+        .onChange(of: method) { _ in reserveCodeIfNeeded() }
+        .onChange(of: store.cartLines.count) { _ in reservedOrderCode = nil; reserveCodeIfNeeded() }
     }
 
     private func reserveCodeIfNeeded() {
@@ -673,7 +724,7 @@ struct CheckoutView: View {
 /// S11 Bill/Phiếu bán hàng. Không phải hóa đơn điện tử thuế.
 /// Trạng thái in: S11-S đã gửi dữ liệu in, S11-P chưa rõ kết quả in.
 struct BillView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     var receipt: Receipt
     var onNewOrder: (() -> Void)? = nil
     /// Về tab Trang chủ, đóng hẳn luồng bán (chỉ có trong luồng bán).
@@ -712,7 +763,7 @@ struct BillView: View {
                         printBill()
                     }
                     HStack(spacing: AppTheme.space8) {
-                        ShareLink(item: receipt.plainText()) {
+                        CompatShareButton(items: [receipt.plainText()]) {
                             Label("Chia sẻ", systemImage: "square.and.arrow.up")
                                 .font(.headline)
                                 .frame(maxWidth: .infinity, minHeight: AppTheme.minTouch)
@@ -743,7 +794,7 @@ struct BillView: View {
             case .share(let file):
                 ShareSheetView(url: file.url, subject: "Phiếu bán hàng \(receipt.order.displayOrderCode)")
             case .printerSetup:
-                NavigationStack {
+                CompatNavigationView {
                     VStack(spacing: 0) {
                         VStack(alignment: .leading, spacing: AppTheme.space4) {
                             Label(printerSetupReason, systemImage: "printer.trianglebadge.exclamationmark")
@@ -871,7 +922,7 @@ struct BillView: View {
                     }
                 }
                 Text(receipt.order.displayOrderCode)
-                    .font(.headline.monospaced())
+                    .font(.system(.headline, design: .monospaced))
                     .foregroundStyle(AppTheme.palette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -906,7 +957,7 @@ struct BillView: View {
                             Text(line.productNameSnapshot).font(.body.weight(.semibold))
                                 .foregroundStyle(AppTheme.palette.textPrimary)
                             if let barcode = line.barcodeSnapshot, !barcode.isEmpty {
-                                Text("Mã: \(barcode)").font(.caption.monospaced()).foregroundStyle(AppTheme.palette.textSecondary)
+                                Text("Mã: \(barcode)").font(.system(.caption, design: .monospaced)).foregroundStyle(AppTheme.palette.textSecondary)
                             }
                             Text("\(Money.format(line.unitPriceVnd)) × \(line.quantity)")
                                 .font(.caption.monospacedDigit()).foregroundStyle(AppTheme.palette.textSecondary)

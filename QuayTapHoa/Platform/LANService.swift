@@ -1,7 +1,7 @@
 import Foundation
 import Network
 import Security
-import Observation
+import Combine
 
 /// LAN ghép quầy theo docs/contracts/lan-v1.md: Bonjour `_quaytaphoa._tcp`, framing 4-byte BE + JSON,
 /// ghép mã mời 6 số/5 phút, host xác nhận thiết bị, ACK sau commit, dedupe eventId/orderId,
@@ -118,12 +118,11 @@ final class LANConnection {
 // MARK: - Host (chủ quầy, Pro)
 
 @MainActor
-@Observable
-final class LANHostService {
-    private(set) var isHosting = false
-    private(set) var inviteCode: String?
-    private(set) var inviteSecondsLeft = 0
-    var pendingPairRequest: PairRequest?
+final class LANHostService: ObservableObject {
+    @Published private(set) var isHosting = false
+    @Published private(set) var inviteCode: String?
+    @Published private(set) var inviteSecondsLeft = 0
+    @Published var pendingPairRequest: PairRequest?
 
     struct PairRequest: Identifiable {
         let id = UUID()
@@ -365,20 +364,19 @@ struct DiscoveredShop: Identifiable, Hashable {
 }
 
 @MainActor
-@Observable
-final class LANClientService {
-    private(set) var discovered: [DiscoveredShop] = []
-    private(set) var isConnected = false
-    private(set) var isSyncing = false
-    var lastError: String?
+final class LANClientService: ObservableObject {
+    @Published private(set) var discovered: [DiscoveredShop] = []
+    @Published private(set) var isConnected = false
+    @Published private(set) var isSyncing = false
+    @Published var lastError: String?
 
     private var browser: NWBrowser?
     private var connection: LANConnection?
     private var ackWaiters: [String: CheckedContinuation<AckPayload, Error>] = [:]
     private var catalogWaiter: CheckedContinuation<CatalogSnapshotPayload, Error>?
     private let repo: StoreRepository
-    private(set) var lastCatalogShopId: String?
-    var lastDiscoveredName: String?
+    @Published private(set) var lastCatalogShopId: String?
+    @Published var lastDiscoveredName: String?
 
     init(repo: StoreRepository) {
         self.repo = repo

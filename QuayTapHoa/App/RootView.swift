@@ -6,7 +6,7 @@ import SwiftUI
 /// - iPad (regular): NavigationSplitView với sidebar native.
 /// Luồng bán lõi: Trang chủ → S08 Quét → S09 Giỏ → S10 Thanh toán → S11 Bill → Đơn mới.
 struct RootView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .home
@@ -72,10 +72,10 @@ struct RootView: View {
         } message: {
             Text("Cửa hàng “\(store.shopCreatedNotice ?? "")” đã sẵn sàng. Thêm sản phẩm ở tab Sản phẩm, hoặc bấm Quét mã bán hàng ở Trang chủ để bán ngay.")
         }
-        .onChange(of: scenePhase) { _, phase in
+        .onChange(of: scenePhase) { phase in
             if phase == .active { store.scheduleAutoSync() }
         }
-        .onChange(of: store.revenueDeepLinkRequest) { _, _ in
+        .onChange(of: store.revenueDeepLinkRequest) { _ in
             // Deep link từ widget: về tab Trang chủ để HomeView đẩy màn Doanh thu.
             selectedTab = .home
             sidebarSelection = .home
@@ -84,7 +84,7 @@ struct RootView: View {
 
     private var iphoneLayout: some View {
         TabView(selection: $selectedTab) {
-            NavigationStack {
+            CompatNavigationView {
                 HomeView(onStartSelling: { sellingPresented = true },
                          onOpenOrders: { selectedTab = .orders },
                          onOpenSettings: { selectedTab = .settings })
@@ -92,19 +92,19 @@ struct RootView: View {
             .tabItem { Label(AppTab.home.title, systemImage: AppTab.home.systemImage) }
             .tag(AppTab.home)
 
-            NavigationStack {
+            CompatNavigationView {
                 ProductListView(onStartSelling: { sellingPresented = true })
             }
             .tabItem { Label(AppTab.products.title, systemImage: AppTab.products.systemImage) }
             .tag(AppTab.products)
 
-            NavigationStack {
+            CompatNavigationView {
                 OrderListView()
             }
             .tabItem { Label(AppTab.orders.title, systemImage: AppTab.orders.systemImage) }
             .tag(AppTab.orders)
 
-            NavigationStack {
+            CompatNavigationView {
                 SettingsView()
             }
             .tabItem { Label(AppTab.settings.title, systemImage: AppTab.settings.systemImage) }
@@ -113,39 +113,77 @@ struct RootView: View {
         .tint(AppTheme.palette.primaryButton)
     }
 
+    /// iPad: iOS 16+ dùng NavigationSplitView; iOS 15 dùng NavigationView sidebar
+    /// (NavigationLink theo tag/selection) với cùng sidebar + detail.
+    @ViewBuilder
     private var ipadLayout: some View {
-        NavigationSplitView {
-            List(selection: $sidebarSelection) {
-                Section(store.currentShop?.name ?? "Quầy Tạp Hóa") {
-                    ForEach(AppTab.allCases) { tab in
-                        Label(tab.title, systemImage: tab.systemImage).tag(tab)
-                    }
-                }
-                Section {
-                    Button {
-                        sellingPresented = true
-                    } label: {
-                        Label("Quét mã bán hàng", systemImage: "barcode.viewfinder")
-                    }
+        if #available(iOS 16.0, *) {
+            NavigationSplitView {
+                sidebarList
+            } detail: {
+                CompatNavigationView {
+                    detailContent(for: sidebarSelection ?? .home)
                 }
             }
-            .navigationTitle("Quầy Tạp Hóa")
-        } detail: {
-            NavigationStack {
-                switch sidebarSelection ?? .home {
-                case .home:
-                    HomeView(onStartSelling: { sellingPresented = true },
-                             onOpenOrders: { sidebarSelection = .orders },
-                             onOpenSettings: { sidebarSelection = .settings })
-                case .products:
-                    ProductListView(onStartSelling: { sellingPresented = true })
-                case .orders:
-                    OrderListView()
-                case .settings:
-                    SettingsView()
+            .tint(AppTheme.palette.primaryButton)
+        } else {
+            NavigationView {
+                List {
+                    Section(store.currentShop?.name ?? "Quầy Tạp Hóa") {
+                        ForEach(AppTab.allCases) { tab in
+                            NavigationLink(destination: detailContent(for: tab),
+                                           tag: tab, selection: $sidebarSelection) {
+                                Label(tab.title, systemImage: tab.systemImage)
+                            }
+                        }
+                    }
+                    Section {
+                        Button {
+                            sellingPresented = true
+                        } label: {
+                            Label("Quét mã bán hàng", systemImage: "barcode.viewfinder")
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+                .navigationTitle("Quầy Tạp Hóa")
+                detailContent(for: sidebarSelection ?? .home)
+            }
+            .tint(AppTheme.palette.primaryButton)
+        }
+    }
+
+    private var sidebarList: some View {
+        List(selection: $sidebarSelection) {
+            Section(store.currentShop?.name ?? "Quầy Tạp Hóa") {
+                ForEach(AppTab.allCases) { tab in
+                    Label(tab.title, systemImage: tab.systemImage).tag(tab)
+                }
+            }
+            Section {
+                Button {
+                    sellingPresented = true
+                } label: {
+                    Label("Quét mã bán hàng", systemImage: "barcode.viewfinder")
                 }
             }
         }
-        .tint(AppTheme.palette.primaryButton)
+        .navigationTitle("Quầy Tạp Hóa")
+    }
+
+    @ViewBuilder
+    private func detailContent(for tab: AppTab) -> some View {
+        switch tab {
+        case .home:
+            HomeView(onStartSelling: { sellingPresented = true },
+                     onOpenOrders: { sidebarSelection = .orders },
+                     onOpenSettings: { sidebarSelection = .settings })
+        case .products:
+            ProductListView(onStartSelling: { sellingPresented = true })
+        case .orders:
+            OrderListView()
+        case .settings:
+            SettingsView()
+        }
     }
 }

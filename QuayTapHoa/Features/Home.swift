@@ -1,11 +1,10 @@
 import SwiftUI
-import Charts
 
 /// S03 Home chủ / S04 Home nhân viên.
 /// Chủ: dashboard doanh thu gọn (Ngày/Tuần/Tháng/Năm) + nút quét nổi bật.
 /// Nhân viên: chỉ bán hàng, KHÔNG thấy doanh thu.
 struct HomeView: View {
-    @Environment(AppStore.self) private var store
+    @EnvironmentObject private var store: AppStore
     var onStartSelling: () -> Void
     var onOpenOrders: () -> Void
     var onOpenSettings: () -> Void
@@ -28,10 +27,10 @@ struct HomeView: View {
         .background(AppTheme.palette.appBackground)
         .navigationTitle(store.currentShop?.name ?? "Trang chủ")
         .onAppear { store.refreshDerived() }
-        .navigationDestination(isPresented: $revenuePushed) {
+        .compatNavigationDestination(isPresented: $revenuePushed) {
             RevenueView(initialPeriod: .day, initialAnchor: Date())
         }
-        .onChange(of: store.revenueDeepLinkRequest) { _, _ in
+        .onChange(of: store.revenueDeepLinkRequest) { _ in
             if !store.isStaff { revenuePushed = true }
         }
     }
@@ -62,7 +61,10 @@ struct HomeView: View {
 
             dashboardCard
 
-            sellingActivityCard
+            // Live Activity chỉ từ iOS 16.1; iOS 15 không hiện thẻ bật/tắt.
+            if #available(iOS 16.1, *) {
+                sellingActivityCard
+            }
 
             HStack(spacing: AppTheme.space12) {
                 NavigationLink {
@@ -134,7 +136,7 @@ struct HomeView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: dashboardPeriod) { _, _ in loadDashboard() }
+            .onChange(of: dashboardPeriod) { _ in loadDashboard() }
 
             if let summary = dashboardSummary {
                 MoneyText(vnd: summary.revenueVnd, font: .moneyTotal())
@@ -167,7 +169,7 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardStyle()
         .onAppear { loadDashboard() }
-        .onChange(of: store.currentShop?.id) { _, _ in loadDashboard() }
+        .onChange(of: store.currentShop?.id) { _ in loadDashboard() }
     }
 
     private func loadDashboard() {
