@@ -49,6 +49,10 @@ targets:
         # Team ID lấy từ biến môi trường khi chạy xcodegen, xem docs/signing.md.
         # Chạy: QTH_DEVELOPMENT_TEAM=<Team ID> xcodegen generate
         DEVELOPMENT_TEAM: "${QTH_DEVELOPMENT_TEAM}"
+        # Swift autolink (import ActivityKit) có thể link mạnh dù đã đặt
+        # Weak ở Link Binary: ép weak ở tầng linker cho target app 15.0.
+        # Bước CI otool kiểm tra LC_LOAD_WEAK_DYLIB sau mỗi build.
+        OTHER_LDFLAGS: "-weak_framework ActivityKit"
     dependencies:
       - package: GRDB
         product: GRDB
