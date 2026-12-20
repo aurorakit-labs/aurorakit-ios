@@ -34,9 +34,15 @@ enum SellingActivityManager {
         endAll()
         let attributes = SellingActivityAttributes(shopId: snapshot.shopId, shopName: snapshot.shopName, timezoneId: timezoneId)
         let state = contentState(from: snapshot)
-        let content = ActivityContent(state: state, staleDate: endOfBusinessDay(timezoneId: timezoneId))
+        let staleDate = endOfBusinessDay(timezoneId: timezoneId)
         do {
-            _ = try Activity.request(attributes: attributes, content: content, pushType: nil)
+            // ActivityContent chỉ có từ iOS 16.2; máy 16.1 dùng API contentState gốc.
+            if #available(iOS 16.2, *) {
+                let content = ActivityContent(state: state, staleDate: staleDate)
+                _ = try Activity.request(attributes: attributes, content: content, pushType: nil)
+            } else {
+                _ = try Activity.request(attributes: attributes, contentState: state, pushType: nil)
+            }
             log.info("Đã bắt đầu Live Activity Đang bán hàng")
             return true
         } catch {
@@ -52,18 +58,37 @@ enum SellingActivityManager {
             endAll()
             return
         }
-        if activity.content.state.businessDate != snapshot.businessDate {
+        // `content` chỉ có từ iOS 16.2; máy 16.1 đọc `contentState`.
+        let currentBusinessDate: String
+        if #available(iOS 16.2, *) {
+            currentBusinessDate = activity.content.state.businessDate
+        } else {
+            currentBusinessDate = activity.contentState.businessDate
+        }
+        if currentBusinessDate != snapshot.businessDate {
             endAll()
             return
         }
-        let content = ActivityContent(state: contentState(from: snapshot),
-                                      staleDate: endOfBusinessDay(timezoneId: activity.attributes.timezoneId))
-        Task { await activity.update(content) }
+        let state = contentState(from: snapshot)
+        let staleDate = endOfBusinessDay(timezoneId: activity.attributes.timezoneId)
+        Task {
+            if #available(iOS 16.2, *) {
+                await activity.update(ActivityContent(state: state, staleDate: staleDate))
+            } else {
+                await activity.update(using: state)
+            }
+        }
     }
 
     static func endAll() {
         for activity in Activity<SellingActivityAttributes>.activities {
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            Task {
+                if #available(iOS 16.2, *) {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                } else {
+                    await activity.end(using: activity.contentState, dismissalPolicy: .immediate)
+                }
+            }
         }
     }
 
