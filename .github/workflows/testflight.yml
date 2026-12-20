@@ -1,6 +1,6 @@
 # TestFlight — build ký thật + tải lên TestFlight bằng App Store Connect API key.
-# Nhánh `testflight` là nhánh kiểm thử: mỗi lần đẩy lên nhánh này tự build + tải
-# TestFlight. Người dùng test xong mới merge `testflight` vào main.
+# Luồng: code vào main trước (qua PR), rồi merge main -> testflight để tạo build
+# TestFlight. Mỗi lần đẩy lên nhánh testflight tự build + tải TestFlight.
 # Xem docs/testflight-cicd.md.
 # Secrets cần có trong repo (Settings → Secrets and variables → Actions):
 #   ASC_API_KEY_ID     — Key ID của App Store Connect API key (10 ký tự)
