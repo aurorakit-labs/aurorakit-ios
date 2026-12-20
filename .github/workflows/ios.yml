@@ -73,15 +73,18 @@ jobs:
           # Binary simulator link khac binary thiet bi (khong co load command
           # ActivityKit nao) nen phai kiem tra binary iphoneos — thu dyld nap
           # tren may iOS 15 that.
+          # Release: ban Debug tach code sang QuayTapHoa.debug.dylib nen binary
+          # chinh chi la launcher mong, khong thay load command cua app.
           xcodebuild build \
             -project QuayTapHoa.xcodeproj \
             -scheme QuayTapHoa \
+            -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd-device" \
             CODE_SIGNING_ALLOWED=NO \
             | tail -5
-          APP_BIN=$(find "$RUNNER_TEMP/dd-device" -path "*Debug-iphoneos/QuayTapHoa.app/QuayTapHoa" -type f | head -1)
+          APP_BIN=$(find "$RUNNER_TEMP/dd-device" -path "*Release-iphoneos/QuayTapHoa.app/QuayTapHoa" -type f | head -1)
           if [ -z "$APP_BIN" ]; then echo "Device app binary not found"; exit 1; fi
           echo "Device app binary: $APP_BIN"
           echo "--- otool -L ---"
