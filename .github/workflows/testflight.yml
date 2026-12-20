@@ -1,0 +1,116 @@
+# TestFlight — build ký thật + tải lên TestFlight bằng App Store Connect API key.
+# Chạy tay (workflow_dispatch) cho tới khi đường ống ổn định; xem docs/testflight-cicd.md.
+# Secrets cần có trong repo (Settings → Secrets and variables → Actions):
+#   ASC_API_KEY_ID     — Key ID của App Store Connect API key (10 ký tự)
+#   ASC_API_ISSUER_ID  — Issuer ID (UUID ở đầu trang Integrations)
+#   ASC_API_KEY_P8     — nội dung file .p8 mã hoá base64 (base64 -i AuthKey_XXXX.p8)
+# Team ID 599L37744U là thông tin công khai (nằm trong AASA của Universal Links) nên để thẳng tại đây.
+name: TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      marketing_version:
+        description: "Phiên bản hiển thị (để trống = giữ theo project.yml)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+env:
+  TEAM_ID: "599L37744U"
+  SCHEME: QuayTapHoa
+
+jobs:
+  testflight:
+    name: Archive + Upload TestFlight
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cài XcodeGen + tạo project với Team ID
+        run: |
+          brew install xcodegen
+          QTH_DEVELOPMENT_TEAM="$TEAM_ID" xcodegen generate
+
+      - name: Chuẩn bị API key
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey.p8"
+
+      - name: Archive (ký tự động qua API key)
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          BUILD_NUMBER="${{ github.run_number }}"
+          VERSION_ARG=""
+          if [ -n "${{ inputs.marketing_version }}" ]; then
+            VERSION_ARG="MARKETING_VERSION=${{ inputs.marketing_version }}"
+          fi
+          xcodebuild archive \
+            -project QuayTapHoa.xcodeproj \
+            -scheme "$SCHEME" \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/QuayTapHoa.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            $VERSION_ARG \
+            CODE_SIGN_STYLE=Automatic \
+            DEVELOPMENT_TEAM="$TEAM_ID"
+
+      - name: Xuất IPA
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>uploadSymbols</key><true/>
+            <key>stripSwiftSymbols</key><true/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/QuayTapHoa.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_API_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID"
+
+      - name: Tải lên TestFlight
+        env:
+          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+        run: |
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$RUNNER_TEMP/export/QuayTapHoa.ipa" \
+            --apiKey "$ASC_API_KEY_ID" \
+            --apiIssuer "$ASC_API_ISSUER_ID"
+          echo "::notice::Đã gửi build ${{ github.run_number }} lên App Store Connect. Apple xử lý vài phút trước khi hiện trong TestFlight."
+
+      - name: Dọn API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
