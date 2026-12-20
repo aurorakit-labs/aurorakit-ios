@@ -10,8 +10,8 @@ Cập nhật 20/12/2026. Mục nào xong thì đánh dấu kèm bằng chứng (
   ở cỡ chữ mặc định, phóng theo cỡ chữ trợ năng. Kiểm chứng máy thật ở cỡ chữ lớn còn chờ.
 - [~] **BOTH-UNSAFE-DEEPLINK** (HIGH): Universal Links đã dựng phía app (entitlement
   `applinks:aurorakit-labs.github.io`, handler nhận cả dạng https) và phía host
-  (repo `aurorakit-labs.github.io`, AASA + trang dự phòng). Còn thiếu: thay `TEAMID`
-  trong AASA bằng Team ID thật, rồi test chạm link trên máy thật. Chi tiết:
+  (repo `aurorakit-labs.github.io`, AASA với Team ID `599L37744U` + trang dự phòng).
+  Còn thiếu: test chạm link https trên máy thật có cài bản mới. Chi tiết:
   `docs/universal-links.md`.
 - [~] **APPLE-2.3-AGE-RATING-2026** (MEDIUM): đáp án bảng hỏi đã soạn sẵn ở mục dưới;
   việc còn lại là điền trong App Store Connect lúc nộp bản đầu tiên (không làm trong code được).
@@ -41,8 +41,10 @@ Kỳ vọng xếp hạng: **4+** (mọi lứa tuổi). Google Play (IARC): trả
 
 - [ ] Host `docs/privacy-policy.md` và khai URL thật trong App Store Connect + Play Console
   (Android `PRIVACY_POLICY_URL` hiện trỏ GitHub Pages chưa host).
-- [ ] Team ID: nướng vào project.yml qua `QTH_DEVELOPMENT_TEAM` khi build nộp store
-  (xem `docs/signing.md`); đồng thời thay `TEAMID` trong AASA.
+- [x] Team ID `599L37744U` đã xác định và điền vào AASA; build ký thật dùng
+  `QTH_DEVELOPMENT_TEAM=599L37744U` (xem `docs/signing.md`, `docs/testflight-cicd.md`).
+- [ ] TestFlight: chờ Account Holder cấp quyền + tạo app record + API key
+  (xem `docs/testflight-cicd.md`); workflow `.github/workflows/testflight.yml` đã sẵn.
 - [ ] Android: edge-to-edge, trang 16KB, quy tắc 12 tester của Play.
 - [ ] iOS LAN TLS (`SecIdentity`) — chốt phương án trước bản nộp.
 - [ ] Nghiệm thu máy thật toàn bộ checklist 116 mục + các gói PR #16/#17/#19.

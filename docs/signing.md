@@ -17,6 +17,13 @@ file `.xcodeproj` được tạo lại từ đầu — Team bạn chọn tay tro
 QTH_DEVELOPMENT_TEAM=ABCDE12345 xcodegen generate
 ```
 
+Team ID của dự án này: **`599L37744U`** (team KCI Credit Information Joint Stock
+Company, xác định 20/12/2026). Lệnh thực tế:
+
+```sh
+QTH_DEVELOPMENT_TEAM=599L37744U xcodegen generate
+```
+
 `project.yml` đọc biến này cho cả 3 target (app, widget, tests) nên Team
 không còn bị mất sau khi generate.
 
