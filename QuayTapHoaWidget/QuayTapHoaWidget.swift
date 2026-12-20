@@ -252,6 +252,25 @@ struct RevenueProvider: AppIntentTimelineProvider {
     }
 }
 
+/// Provider cho iOS 16.1–16.x: AppIntentConfiguration trong app extension chỉ
+/// có từ iOS 17, nên lớp 16 dùng StaticConfiguration (không có tùy chọn ẩn
+/// số tiền — luôn hiện số liệu như mặc định).
+struct RevenueStaticProvider: TimelineProvider {
+    func placeholder(in context: Context) -> RevenueEntry {
+        RevenueProvider().placeholder(in: context)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (RevenueEntry) -> Void) {
+        completion(RevenueEntry(date: Date(), snapshot: WidgetDataStore.load()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<RevenueEntry>) -> Void) {
+        let entry = RevenueEntry(date: Date(), snapshot: WidgetDataStore.load())
+        let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date()
+        completion(Timeline(entries: [entry], policy: .after(next)))
+    }
+}
+
 struct RevenueWidgetView: View {
     @Environment(\.widgetFamily) private var environmentFamily
     var entry: RevenueEntry
@@ -565,6 +584,8 @@ struct RevenueWidgetView: View {
     }
 }
 
+/// iOS 17+: cấu hình AppIntent (có tùy chọn ẩn số tiền khi nhấn giữ widget).
+@available(iOS 17.0, *)
 struct RevenueWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: "QuayTapHoaRevenueWidget", intent: RevenueWidgetIntent.self, provider: RevenueProvider()) { entry in
@@ -573,6 +594,19 @@ struct RevenueWidget: Widget {
         }
         .configurationDisplayName("Doanh thu hôm nay")
         .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy trên màn hình chính; doanh thu và số đơn trên màn hình khóa. Nhấn giữ widget để ẩn số tiền.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline, .accessoryCircular])
+    }
+}
+
+/// iOS 16.1–16.x: cùng kind/nội dung, cấu hình tĩnh (không có tùy chọn ẩn số tiền).
+struct RevenueWidgetLegacy: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "QuayTapHoaRevenueWidget", provider: RevenueStaticProvider()) { entry in
+            RevenueWidgetView(entry: entry)
+                .widgetContainerBackground()
+        }
+        .configurationDisplayName("Doanh thu hôm nay")
+        .description("Doanh thu hôm nay, biểu đồ 7 ngày và sản phẩm bán chạy trên màn hình chính; doanh thu và số đơn trên màn hình khóa.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline, .accessoryCircular])
     }
 }
@@ -594,7 +628,11 @@ extension View {
 @main
 struct QuayTapHoaWidgetBundle: WidgetBundle {
     var body: some Widget {
-        RevenueWidget()
+        if #available(iOS 17.0, *) {
+            RevenueWidget()
+        } else {
+            RevenueWidgetLegacy()
+        }
         SellingActivityWidget()
     }
 }
