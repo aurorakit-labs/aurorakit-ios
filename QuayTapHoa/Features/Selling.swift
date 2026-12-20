@@ -173,7 +173,8 @@ struct ScanView: View {
             if cameraDenied {
                 VStack(spacing: AppTheme.space12) {
                     Image(systemName: "camera.slash.fill")
-                        .font(.system(size: deniedIconSize))
+                        .resizable().scaledToFit()
+                        .frame(width: deniedIconSize, height: deniedIconSize)
                         .foregroundStyle(AppTheme.palette.accentOrange)
                     Text("Chưa có quyền camera")
                         .font(.headline).foregroundStyle(.white)

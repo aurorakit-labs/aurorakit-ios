@@ -185,7 +185,8 @@ struct ProView: View {
         ScrollView {
             VStack(spacing: AppTheme.space16) {
                 Image(systemName: "crown.fill")
-                    .font(.system(size: crownSize))
+                    .resizable().scaledToFit()
+                    .frame(width: crownSize, height: crownSize)
                     .foregroundStyle(AppTheme.palette.accentOrange)
                 Text("Pro Lifetime")
                     .font(.largeTitle.bold()).foregroundStyle(AppTheme.palette.textPrimary)

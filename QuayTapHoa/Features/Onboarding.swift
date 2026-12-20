@@ -15,7 +15,8 @@ struct OnboardingView: View {
             VStack(spacing: AppTheme.space24) {
                 Spacer()
                 Image(systemName: "storefront.fill")
-                    .font(.system(size: logoSize))
+                    .resizable().scaledToFit()
+                    .frame(width: logoSize, height: logoSize)
                     .foregroundStyle(AppTheme.palette.primaryButton)
                 VStack(spacing: AppTheme.space8) {
                     Text("Quầy Tạp Hóa")
