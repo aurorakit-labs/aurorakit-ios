@@ -68,6 +68,17 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             | tee xcodebuild-test.log
 
+      - name: Verify ActivityKit is weak-linked (app must launch on iOS 15)
+        run: |
+          APP_BIN=$(find ~/Library/Developer/Xcode/DerivedData -path "*Debug-iphonesimulator/QuayTapHoa.app/QuayTapHoa" -type f -exec ls -t {} + 2>/dev/null | head -1)
+          if [ -z "$APP_BIN" ]; then echo "App binary not found"; exit 1; fi
+          LOAD=$(otool -l "$APP_BIN" | grep -B2 "ActivityKit.framework/ActivityKit" | grep -o "LC_LOAD_WEAK_DYLIB\|LC_LOAD_DYLIB" | head -1)
+          echo "ActivityKit load command: $LOAD"
+          if [ "$LOAD" != "LC_LOAD_WEAK_DYLIB" ]; then
+            echo "::error::ActivityKit must be weak-linked so the app launches on iOS 15"
+            exit 1
+          fi
+
       - name: Report test summary
         if: always()
         run: |
