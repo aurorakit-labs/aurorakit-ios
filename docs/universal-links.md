@@ -11,7 +11,7 @@ App nhận hai dạng link mở shop tương đương (widget dùng dạng schem
   (khai trong `QuayTapHoa/Resources/QuayTapHoa.entitlements`).
 - File xác thực host tại repo `aurorakit-labs/aurorakit-labs.github.io`:
   `https://aurorakit-labs.github.io/.well-known/apple-app-site-association`
-  với `appID` = `599L37744U.com.tuanld.quaytaphoa.app`, paths `["/app/*"]`.
+  với `appID` = `599L37744U.com.tuanid.quaytaphoa.app`, paths `["/app/*"]`.
 - Trang dự phòng `404.html` trong cùng repo: khi máy chưa cài app, hiện nút
   mở `quaytaphoa://shop/<id>` tương ứng.
 

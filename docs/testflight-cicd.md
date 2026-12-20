@@ -23,13 +23,14 @@ Pro Lifetime (IAP) về tài khoản của công ty theo thỏa thuận Paid App
    nâng vai trò **Admin** (đơn giản nhất cho CI/CD), hoặc App Manager + tick
    "Access to Certificates, Identifiers & Profiles". Admin là điều kiện để tạo API key.
 2. **Đăng ký định danh** (developer.apple.com → Certificates, Identifiers & Profiles →
-   Identifiers): App ID `com.tuanld.quaytaphoa.app` với capabilities **App Groups**,
-   **Associated Domains**, **In-App Purchase**; App ID `com.tuanld.quaytaphoa.app.widget`;
-   App Group `group.com.tuanld.quaytaphoa.app`.
+   Identifiers): App ID `com.tuanid.quaytaphoa.app` với capabilities **App Groups**,
+   **Associated Domains**, **In-App Purchase**; App ID `com.tuanid.quaytaphoa.app.widget`;
+   App Group `group.com.tuanid.quaytaphoa.app`.
    (Nếu bỏ qua bước này, lần archive đầu tiên với `-allowProvisioningUpdates` thường tự
    đăng ký được App ID + App Group theo entitlements — vẫn nên kiểm tra lại sau.)
 3. **Tạo app record**: App Store Connect → Apps → **+** → New App → iOS,
-   tên "Quầy Tạp Hóa", bundle ID `com.tuanld.quaytaphoa.app`, SKU tự chọn (vd `quaytaphoa-ios`).
+   tên "Quầy Tạp Hóa", bundle ID `com.tuanid.quaytaphoa.app`, SKU `quaytaphoa`
+   (bản ghi đã tạo 20/12/2026, Apple ID 6849853302, ngôn ngữ chính Vietnamese).
    Bước này bắt buộc làm trên giao diện web, API không tạo được.
 4. **Tạo API key cho CI**: App Store Connect → Users and Access → Integrations →
    App Store Connect API → Generate API Key, vai trò **Admin**, tải file `.p8` (chỉ tải được một lần).
