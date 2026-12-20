@@ -6,6 +6,18 @@ import WidgetKit
 enum WidgetSnapshotWriter {
     static let appGroupId = "group.com.tuanld.quaytaphoa.app"
     static let snapshotKey = "widgetSnapshot"
+    static let hideAmountsKey = "widgetHideAmounts"
+
+    /// Chủ shop ẩn số tiền trên widget (Cài đặt → Widget): widget hiện
+    /// "Đã ẩn số liệu" thay cho tiền/số đơn. Ghi qua App Group, widget đọc
+    /// cùng khóa này; đổi giá trị là yêu cầu widget vẽ lại ngay.
+    static var hideAmounts: Bool {
+        get { sharedDefaults?.bool(forKey: hideAmountsKey) ?? false }
+        set {
+            sharedDefaults?.set(newValue, forKey: hideAmountsKey)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
 
     /// Chỉ chạm vào App Group khi entitlement thực sự có hiệu lực trong bản build này.
     /// Tránh log CFPrefsPlistSource lặp lại khi ký bằng team chưa cấp App Group.
