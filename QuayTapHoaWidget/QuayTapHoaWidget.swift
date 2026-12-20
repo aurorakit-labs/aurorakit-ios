@@ -222,6 +222,12 @@ struct RevenueWidgetIntent: WidgetConfigurationIntent {
 
     @Parameter(title: "Ẩn số tiền", default: false)
     var hideAmounts: Bool
+
+    // Bản mặc định của WidgetConfigurationIntent chỉ có từ iOS 17 trong app
+    // extension; extension giữ mức 16.1 nên khai báo perform() tường minh.
+    func perform() async throws -> some IntentResult {
+        .result()
+    }
 }
 
 struct RevenueProvider: AppIntentTimelineProvider {
