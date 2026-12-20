@@ -32,14 +32,8 @@ targets:
         buildPhase: resources
       # Live Activity attributes dùng chung app + widget extension.
       - path: Shared
-      # Intent cấu hình widget (INIntent) thuộc cả app + extension theo chuẩn WidgetKit.
-      # buildPhase sources tường minh: XcodeGen dễ xếp .intentdefinition vào resources,
-      # khi đó Xcode không sinh lớp RevenueConfigurationIntent.
-      - path: QuayTapHoaWidget/RevenueConfiguration.intentdefinition
-        buildPhase: sources
     settings:
       base:
-        INTENTS_CODEGEN_LANGUAGE: Swift
         PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
@@ -68,14 +62,9 @@ targets:
     deploymentTarget: "16.1"
     sources:
       - path: QuayTapHoaWidget
-        excludes:
-          - "RevenueConfiguration.intentdefinition"
-      - path: QuayTapHoaWidget/RevenueConfiguration.intentdefinition
-        buildPhase: sources
       - path: Shared
     settings:
       base:
-        INTENTS_CODEGEN_LANGUAGE: Swift
         PRODUCT_BUNDLE_IDENTIFIER: com.tuanld.quaytaphoa.app.widget
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
