@@ -72,10 +72,13 @@ jobs:
         run: |
           APP_BIN=$(find ~/Library/Developer/Xcode/DerivedData -path "*Debug-iphonesimulator/QuayTapHoa.app/QuayTapHoa" -type f -exec ls -t {} + 2>/dev/null | head -1)
           if [ -z "$APP_BIN" ]; then echo "App binary not found"; exit 1; fi
-          LOAD=$(otool -l "$APP_BIN" | grep -B2 "ActivityKit.framework/ActivityKit" | grep -o "LC_LOAD_WEAK_DYLIB\|LC_LOAD_DYLIB" | head -1)
-          echo "ActivityKit load command: $LOAD"
+          echo "App binary: $APP_BIN"
+          echo "--- Load commands referencing ActivityKit ---"
+          otool -l "$APP_BIN" | grep -A3 -B2 "ActivityKit" || echo "(no ActivityKit load command found)"
+          LOAD=$(otool -l "$APP_BIN" | grep -B2 "ActivityKit.framework/ActivityKit" | grep -oE "LC_LOAD_WEAK_DYLIB|LC_LOAD_DYLIB" | head -1)
+          echo "ActivityKit load command: ${LOAD:-<none>}"
           if [ "$LOAD" != "LC_LOAD_WEAK_DYLIB" ]; then
-            echo "::error::ActivityKit must be weak-linked so the app launches on iOS 15"
+            echo "::error::ActivityKit must be weak-linked so the app launches on iOS 15 (found: ${LOAD:-<none>})"
             exit 1
           fi
 
