@@ -61,8 +61,8 @@ jobs:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
         run: |
-          python3 -m pip install --quiet pyjwt cryptography
-          python3 - <<'PYEOF'
+          python3 -m venv "$RUNNER_TEMP/ascvenv" && "$RUNNER_TEMP/ascvenv/bin/pip" install --quiet pyjwt cryptography
+          "$RUNNER_TEMP/ascvenv/bin/python" - <<'PYEOF'
           import time, json, urllib.request, urllib.error, jwt, os
           key = open(os.environ["RUNNER_TEMP"] + "/asc/AuthKey.p8").read()
           now = int(time.time())
