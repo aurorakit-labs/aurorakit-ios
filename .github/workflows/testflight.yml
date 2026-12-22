@@ -1,11 +1,22 @@
-# TestFlight — build ký thật + tải lên TestFlight bằng App Store Connect API key.
+# TestFlight — Archive ký thủ công + tải lên TestFlight.
 # Luồng: code vào main trước (qua PR), rồi merge main -> testflight để tạo build
 # TestFlight. Mỗi lần đẩy lên nhánh testflight tự build + tải TestFlight.
 # Xem docs/testflight-cicd.md.
+#
+# Ký: thủ công bằng chứng chỉ Apple Distribution (.p12) + 2 provisioning
+# profile App Store cài trên runner. Individual API Key chỉ dùng ở bước tải
+# lên (buildUploads API, JWT {"sub": "user"} — không dùng Issuer ID).
+#
 # Secrets cần có trong repo (Settings → Secrets and variables → Actions):
-#   ASC_API_KEY_ID     — Key ID của App Store Connect API key (10 ký tự)
-#   ASC_API_ISSUER_ID  — Issuer ID (UUID ở đầu trang Integrations)
-#   ASC_API_KEY_P8     — nội dung file .p8 (PEM gốc hoặc base64 đều được)
+#   DIST_CERT_P12_B64    — base64 của file .p12 chứa chứng chỉ Apple
+#                          Distribution của team 599L37744U + private key
+#   DIST_CERT_PASSWORD   — mật khẩu của file .p12
+#   PROFILE_APP_B64      — base64 của profile App Store cho
+#                          com.tuanid.quaytaphoa.app
+#   PROFILE_WIDGET_B64   — base64 của profile App Store cho
+#                          com.tuanid.quaytaphoa.app.widget
+#   ASC_API_KEY_ID       — Key ID của Individual API Key (bước tải lên)
+#   ASC_API_KEY_P8       — nội dung file .p8 (PEM gốc hoặc base64 đều được)
 # Team ID 599L37744U là thông tin công khai (nằm trong AASA của Universal Links) nên để thẳng tại đây.
 name: TestFlight
 
@@ -29,6 +40,9 @@ concurrency:
 env:
   TEAM_ID: "599L37744U"
   SCHEME: QuayTapHoa
+  APP_ID: "6849853302"
+  APP_BUNDLE_ID: "com.tuanid.quaytaphoa.app"
+  WIDGET_BUNDLE_ID: "com.tuanid.quaytaphoa.app.widget"
 
 jobs:
   testflight:
@@ -42,24 +56,114 @@ jobs:
         run: |
           brew install xcodegen
           QTH_DEVELOPMENT_TEAM="$TEAM_ID" xcodegen generate
+          xcodebuild -version
 
-      - name: Chuẩn bị API key
+      - name: Kiểm tra bộ ký (chứng chỉ + 2 profile)
         env:
-          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          DIST_CERT_P12_B64: ${{ secrets.DIST_CERT_P12_B64 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          PROFILE_APP_B64: ${{ secrets.PROFILE_APP_B64 }}
+          PROFILE_WIDGET_B64: ${{ secrets.PROFILE_WIDGET_B64 }}
         run: |
-          mkdir -p "$RUNNER_TEMP/asc"
-          # Chap nhan ca PEM goc lan base64 cua file .p8.
-          if printf '%s' "$ASC_API_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
-            printf '%s\n' "$ASC_API_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
-          else
-            printf '%s' "$ASC_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey.p8"
-          fi
-          chmod 600 "$RUNNER_TEMP/asc/AuthKey.p8"
+          set -euo pipefail
+          for name in DIST_CERT_P12_B64 DIST_CERT_PASSWORD PROFILE_APP_B64 PROFILE_WIDGET_B64; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Thiếu secret $name"
+              exit 1
+            fi
+          done
+          SIGN_DIR="$RUNNER_TEMP/signing"
+          mkdir -p "$SIGN_DIR"
+          printf '%s' "$DIST_CERT_P12_B64" | base64 --decode > "$SIGN_DIR/dist.p12"
+          printf '%s' "$PROFILE_APP_B64" | base64 --decode > "$SIGN_DIR/app.mobileprovision"
+          printf '%s' "$PROFILE_WIDGET_B64" | base64 --decode > "$SIGN_DIR/widget.mobileprovision"
 
-      - name: Archive (ký tự động qua API key)
+          # Vân tay SHA1 của chứng chỉ trong .p12 (chỉ in vân tay, không in khóa).
+          openssl pkcs12 -in "$SIGN_DIR/dist.p12" -passin "pass:$DIST_CERT_PASSWORD" -nokeys -clcerts 2>/dev/null \
+            | openssl x509 -noout -fingerprint -sha1 \
+            | sed 's/.*=//' | tr -d ':' | tr '[:upper:]' '[:lower:]' > "$SIGN_DIR/cert.sha1"
+          CERT_SHA1="$(cat "$SIGN_DIR/cert.sha1")"
+          echo "Chứng chỉ phân phối SHA1: $CERT_SHA1"
+
+          check_profile() {
+            local file="$1" expect_bundle="$2" label="$3"
+            security cms -D -i "$file" > "$SIGN_DIR/profile.plist"
+            local name team expires appid uuid
+            name="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$SIGN_DIR/profile.plist")"
+            team="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$SIGN_DIR/profile.plist")"
+            expires="$(/usr/libexec/PlistBuddy -c 'Print :ExpirationDate' "$SIGN_DIR/profile.plist")"
+            appid="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$SIGN_DIR/profile.plist")"
+            uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$SIGN_DIR/profile.plist")"
+            echo "$label: \"$name\" | team $team | app-id $appid | hết hạn $expires"
+            [ "$team" = "$TEAM_ID" ] || { echo "::error::$label sai team: $team"; exit 1; }
+            [ "$appid" = "$TEAM_ID.$expect_bundle" ] || { echo "::error::$label sai Bundle ID: $appid (cần $TEAM_ID.$expect_bundle)"; exit 1; }
+            # Hạn dùng: ExpirationDate phải lớn hơn hiện tại.
+            python3 - "$expires" <<'PYEOF'
+          import sys
+          from datetime import datetime, timezone
+          exp = datetime.strptime(sys.argv[1], "%a %b %d %H:%M:%S %Z %Y").replace(tzinfo=timezone.utc)
+          if exp <= datetime.now(timezone.utc):
+              print("::error::Profile đã hết hạn")
+              sys.exit(1)
+          PYEOF
+            # Chứng chỉ trong profile phải khớp chứng chỉ sẽ cài trên runner.
+            local count i match=0
+            count="$(/usr/libexec/PlistBuddy -c 'Print :DeveloperCertificates' "$SIGN_DIR/profile.plist" | grep -c '^[[:space:]]' || true)"
+            i=0
+            while /usr/libexec/PlistBuddy -c "Print :DeveloperCertificates:$i" "$SIGN_DIR/profile.plist" > "$SIGN_DIR/cert.der.b64" 2>/dev/null; do
+              # PlistBuddy in dữ liệu nhị phân dạng base64 kèm khoảng trắng; chuẩn hóa rồi tính SHA1.
+              tr -d '[:space:]' < "$SIGN_DIR/cert.der.b64" | base64 --decode > "$SIGN_DIR/cert.der" 2>/dev/null || break
+              local sha1
+              sha1="$(openssl x509 -inform DER -in "$SIGN_DIR/cert.der" -noout -fingerprint -sha1 | sed 's/.*=//' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+              [ "$sha1" = "$CERT_SHA1" ] && match=1
+              i=$((i + 1))
+            done
+            [ "$match" = "1" ] || { echo "::error::$label không trỏ tới chứng chỉ trong DIST_CERT_P12"; exit 1; }
+            # Xuất tên + UUID profile cho các bước sau.
+            if [ "$label" = "Profile app" ]; then
+              echo "PROFILE_APP_NAME=$name" >> "$GITHUB_ENV"
+              echo "PROFILE_APP_UUID=$uuid" >> "$GITHUB_ENV"
+            else
+              echo "PROFILE_WIDGET_NAME=$name" >> "$GITHUB_ENV"
+              echo "PROFILE_WIDGET_UUID=$uuid" >> "$GITHUB_ENV"
+            fi
+          }
+
+          check_profile "$SIGN_DIR/app.mobileprovision" "$APP_BUNDLE_ID" "Profile app"
+          check_profile "$SIGN_DIR/widget.mobileprovision" "$WIDGET_BUNDLE_ID" "Profile widget"
+          echo "Bộ ký hợp lệ: đúng team, đúng Bundle ID, còn hạn, khớp chứng chỉ."
+
+      - name: Cài chứng chỉ + profile vào runner
         env:
-          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SIGN_DIR="$RUNNER_TEMP/signing"
+          KEYCHAIN="$RUNNER_TEMP/qth-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "QTH_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$SIGN_DIR/dist.p12" -k "$KEYCHAIN" -P "$DIST_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"' | xargs)
+          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "Apple Distribution" \
+            || { echo "::error::Keychain tạm không có identity Apple Distribution"; exit 1; }
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$SIGN_DIR/app.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_APP_UUID.mobileprovision"
+          cp "$SIGN_DIR/widget.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_WIDGET_UUID.mobileprovision"
+          echo "Đã cài chứng chỉ + 2 profile."
+
+      - name: Gán ký thủ công cho cấu hình Release
+        run: |
+          python3 tools/patch_manual_signing.py \
+            --project QuayTapHoa.xcodeproj \
+            --app-profile "$PROFILE_APP_NAME" \
+            --widget-profile "$PROFILE_WIDGET_NAME" \
+            --team "$TEAM_ID"
+
+      - name: Archive (ký thủ công)
         run: |
           BUILD_NUMBER="${{ github.run_number }}"
           VERSION_ARG=""
@@ -69,21 +173,13 @@ jobs:
           xcodebuild archive \
             -project QuayTapHoa.xcodeproj \
             -scheme "$SCHEME" \
+            -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/QuayTapHoa.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
-            -authenticationKeyID "$ASC_API_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            $VERSION_ARG \
-            CODE_SIGN_STYLE=Automatic \
-            DEVELOPMENT_TEAM="$TEAM_ID"
+            $VERSION_ARG
 
-      - name: Xuất IPA
-        env:
-          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+      - name: Xuất IPA (ký thủ công, ánh xạ đúng 2 profile)
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -92,8 +188,14 @@ jobs:
           <dict>
             <key>method</key><string>app-store-connect</string>
             <key>destination</key><string>export</string>
-            <key>signingStyle</key><string>automatic</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
             <key>teamID</key><string>$TEAM_ID</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>$APP_BUNDLE_ID</key><string>$PROFILE_APP_NAME</string>
+              <key>$WIDGET_BUNDLE_ID</key><string>$PROFILE_WIDGET_NAME</string>
+            </dict>
             <key>uploadSymbols</key><true/>
             <key>stripSwiftSymbols</key><true/>
           </dict>
@@ -102,24 +204,44 @@ jobs:
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/QuayTapHoa.xcarchive" \
             -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
-            -authenticationKeyID "$ASC_API_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_API_ISSUER_ID"
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          ls -lh "$RUNNER_TEMP/export"
 
-      - name: Tải lên TestFlight
+      - name: Tải lên TestFlight (Individual API Key)
         env:
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
         run: |
-          xcrun altool --upload-app \
-            --type ios \
-            --file "$RUNNER_TEMP/export/QuayTapHoa.ipa" \
-            --apiKey "$ASC_API_KEY_ID" \
-            --apiIssuer "$ASC_API_ISSUER_ID"
-          echo "::notice::Đã gửi build ${{ github.run_number }} lên App Store Connect. Apple xử lý vài phút trước khi hiện trong TestFlight."
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/asc"
+          if printf '%s' "$ASC_API_KEY_P8" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$ASC_API_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          else
+            printf '%s' "$ASC_API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/asc/AuthKey.p8"
+          fi
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey.p8"
+          VERSION="${{ inputs.marketing_version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(grep -m1 'MARKETING_VERSION:' project.yml | sed 's/.*: *"//;s/".*//')"
+          fi
+          echo "Tải build $VERSION (${{ github.run_number }}) lên App Store Connect..."
+          python3 -m venv "$RUNNER_TEMP/ascvenv"
+          "$RUNNER_TEMP/ascvenv/bin/pip" install --quiet pyjwt cryptography
+          "$RUNNER_TEMP/ascvenv/bin/python" tools/upload_testflight.py \
+            --ipa "$RUNNER_TEMP/export/QuayTapHoa.ipa" \
+            --key "$RUNNER_TEMP/asc/AuthKey.p8" \
+            --key-id "$ASC_API_KEY_ID" \
+            --app-id "$APP_ID" \
+            --bundle-id "$APP_BUNDLE_ID" \
+            --version "$VERSION"
+          echo "::notice::Đã gửi build $VERSION (${{ github.run_number }}) lên App Store Connect. Apple xử lý vài phút trước khi hiện trong TestFlight."
 
-      - name: Dọn API key
+      - name: Dọn bộ ký + API key
         if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
+        run: |
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/signing" "$RUNNER_TEMP/ascvenv"
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_APP_UUID.mobileprovision" \
+                "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_WIDGET_UUID.mobileprovision"
+          if [ -n "${QTH_KEYCHAIN:-}" ]; then
+            security delete-keychain "$QTH_KEYCHAIN" || true
+          fi
