@@ -170,6 +170,8 @@ struct HomeView: View {
         .cardStyle()
         .onAppear { loadDashboard() }
         .onChange(of: store.currentShop?.id) { _ in loadDashboard() }
+        .onChange(of: store.todayRevenue?.revenueVnd) { _ in loadDashboard() }
+        .onChange(of: store.todayRevenue?.orderCount) { _ in loadDashboard() }
     }
 
     private func loadDashboard() {

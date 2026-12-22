@@ -98,7 +98,7 @@ final class ScannerViewController: UIViewController, AVCaptureMetadataOutputObje
             }
             self.session.addOutput(output)
             output.setMetadataObjectsDelegate(self, queue: .main)
-            output.metadataObjectTypes = [.ean13, .ean8, .code128, .code39, .qr, .upce, .itf14]
+            output.metadataObjectTypes = [.ean13, .ean8, .code128, .code39, .upce, .itf14]
             self.session.commitConfiguration()
 
             DispatchQueue.main.async {

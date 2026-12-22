@@ -711,10 +711,15 @@ final class AppStore: ObservableObject {
             sellingActivityActive = false
             return
         }
-        guard let snapshot = try? repo.widgetSnapshot(shopId: shop.id) else {
-            errorMessage = "Chưa có dữ liệu doanh thu để hiện trên màn hình khóa."
-            return
-        }
+        // Chưa bán đơn nào vẫn bật được: làm mới snapshot từ dữ liệu thật,
+        // shop mới chưa có bản ghi snapshot thì hiện 0đ / 0 đơn.
+        try? repo.refreshWidgetSnapshot(shop: shop)
+        let snapshot = (try? repo.widgetSnapshot(shopId: shop.id)) ?? nil
+            ?? WidgetSnapshot(shopId: shop.id, shopName: shop.name,
+                              businessDate: TimeUtil.businessDate(timezoneId: shop.timezone),
+                              revenueVnd: 0, orderCount: 0,
+                              dailyRevenues: Array(repeating: 0, count: 7),
+                              dailyOrderCounts: Array(repeating: 0, count: 7))
         if SellingActivityManager.start(snapshot: snapshot, timezoneId: shop.timezone) {
             sellingActivityActive = true
         } else {
