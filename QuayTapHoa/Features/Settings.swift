@@ -221,7 +221,8 @@ struct ProView: View {
                         Task { await store.storeKit.purchase() }
                     }
                 } else {
-                    PrimaryButton(title: "Đang tải gói Pro…", systemImage: "arrow.clockwise",
+                    PrimaryButton(title: store.storeKit.isLoading ? "Đang tải gói Pro…" : "Tải lại gói Pro",
+                                  systemImage: "arrow.clockwise",
                                   isLoading: store.storeKit.isLoading) {
                         Task { await store.storeKit.refresh() }
                     }
