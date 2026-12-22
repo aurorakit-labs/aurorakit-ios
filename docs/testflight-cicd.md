@@ -25,7 +25,7 @@ Pro Lifetime (IAP) về tài khoản của công ty theo thỏa thuận Paid App
 2. **Đăng ký định danh** (developer.apple.com → Certificates, Identifiers & Profiles →
    Identifiers): App ID `com.tuanid.quaytaphoa.app` với capabilities **App Groups**,
    **Associated Domains**, **In-App Purchase**; App ID `com.tuanid.quaytaphoa.app.widget`;
-   App Group `group.com.tuanid.quaytaphoa.app`.
+   App Group `group.com.tuanid.quaytaphoa.v7`.
    (Nếu bỏ qua bước này, lần archive đầu tiên với `-allowProvisioningUpdates` thường tự
    đăng ký được App ID + App Group theo entitlements — vẫn nên kiểm tra lại sau.)
 3. **Tạo app record**: App Store Connect → Apps → **+** → New App → iOS,

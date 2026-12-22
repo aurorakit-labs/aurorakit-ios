@@ -101,7 +101,7 @@ struct WidgetSnapshotData: Codable {
 }
 
 enum WidgetDataStore {
-    static let appGroupId = "group.com.tuanid.quaytaphoa.app"
+    static let appGroupId = "group.com.tuanid.quaytaphoa.v7"
     static let snapshotKey = "widgetSnapshot"
     static let hideAmountsKey = "widgetHideAmounts"
 
