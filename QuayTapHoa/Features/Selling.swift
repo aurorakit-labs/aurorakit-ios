@@ -560,17 +560,25 @@ struct CheckoutView: View {
                                errorText: cashReceivedVnd > 0 && changeVnd < 0 ? DomainError.insufficientCash.userMessage : nil)
                     HStack(spacing: AppTheme.space8) {
                         ForEach(quickCashOptions, id: \.self) { amount in
-                            Button(Money.format(amount)) {
+                            Button {
                                 cashReceivedVnd = amount
+                            } label: {
+                                Text(Money.format(amount))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .contentShape(Capsule())
                             }
+                            .buttonStyle(PressEffectButtonStyle())
                             .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, AppTheme.space12)
+                            .padding(.horizontal, AppTheme.space8)
                             .frame(minHeight: AppTheme.minTouch)
                             .background(AppTheme.palette.selectedBackground)
                             .foregroundStyle(AppTheme.palette.selectedText)
                             .clipShape(Capsule())
                         }
                     }
+                    .listRowSeparator(.hidden)
                     HStack {
                         Text("Tiền trả lại").foregroundStyle(AppTheme.palette.textSecondary)
                         Spacer()
@@ -700,7 +708,7 @@ struct CheckoutView: View {
         var options: [Int64] = [total]
         for step: Int64 in [5000, 10000, 20000, 50000, 100000, 200000, 500000] where step > total {
             options.append(step)
-            if options.count >= 4 { break }
+            if options.count >= 3 { break }
         }
         return options
     }

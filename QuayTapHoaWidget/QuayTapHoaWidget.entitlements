@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.tuanid.quaytaphoa.app</string>
+		<string>group.com.tuanid.quaytaphoa.v7</string>
 	</array>
 </dict>
 </plist>

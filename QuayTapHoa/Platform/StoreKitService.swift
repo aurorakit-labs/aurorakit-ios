@@ -43,6 +43,11 @@ final class StoreKitService: ObservableObject {
         do {
             let products = try await StoreKit.Product.products(for: [Self.proProductId])
             product = products.first
+            if product == nil {
+                errorMessage = "Gói Pro chưa sẵn sàng trên App Store (sản phẩm mua trong app chưa được tạo hoặc chưa được duyệt). Bạn vẫn dùng đầy đủ tính năng miễn phí; thử lại sau."
+            } else {
+                errorMessage = nil
+            }
         } catch {
             errorMessage = "Không tải được thông tin gói Pro. Hãy kiểm tra kết nối rồi thử lại."
         }

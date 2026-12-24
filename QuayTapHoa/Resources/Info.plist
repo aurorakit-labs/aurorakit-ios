@@ -55,8 +55,11 @@
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Quầy Tạp Hóa dùng Bluetooth để kết nối máy in nhiệt in phiếu bán hàng.</string>
-	<key>UILaunchStoryboardName</key>
-	<string></string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arm64</string>

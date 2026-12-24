@@ -365,7 +365,10 @@ struct ProductEditView: View {
                         activeSheet = .label
                     } label: {
                         Label("Tạo tem mã vạch", systemImage: "barcode")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(PressEffectButtonStyle())
                     .frame(minHeight: AppTheme.minTouch)
                 }
             }

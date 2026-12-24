@@ -35,7 +35,7 @@ Cách này chỉ giữ được tới lần `xcodegen generate` tiếp theo.
 
 ## Lưu ý
 
-- App Group `group.com.tuanid.quaytaphoa.app` phải bật ở cả target app và
+- App Group `group.com.tuanid.quaytaphoa.v7` phải bật ở cả target app và
   widget, cùng một Team, thì widget mới đọc được dữ liệu doanh thu
   (xem `docs/widget-testing.md`).
 - CI trên GitHub build cho simulator nên không cần Team ID; biến môi trường
