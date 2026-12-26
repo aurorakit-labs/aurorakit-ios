@@ -220,11 +220,21 @@ struct ProView: View {
                                   isLoading: store.storeKit.isLoading) {
                         Task { await store.storeKit.purchase() }
                     }
-                } else {
-                    PrimaryButton(title: store.storeKit.isLoading ? "Đang tải gói Pro…" : "Tải lại gói Pro",
+                } else if store.storeKit.loadFlow.isLoading {
+                    PrimaryButton(title: "Đang tải gói Pro…",
                                   systemImage: "arrow.clockwise",
-                                  isLoading: store.storeKit.isLoading) {
-                        Task { await store.storeKit.refresh() }
+                                  isLoading: true) {
+                    }
+                } else {
+                    VStack(spacing: AppTheme.space8) {
+                        Text("Chưa tải được gói Pro")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.palette.textPrimary)
+                        PrimaryButton(title: "Thử lại",
+                                      systemImage: "arrow.clockwise",
+                                      isLoading: false) {
+                            Task { await store.storeKit.refresh() }
+                        }
                     }
                 }
 
